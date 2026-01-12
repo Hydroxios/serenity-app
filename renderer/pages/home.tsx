@@ -22,6 +22,8 @@ export default function HomePage() {
   const [needsMasterSetup, setNeedsMasterSetup] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [minimizeOnClose, setMinimizeOnClose] = useState(false)
+  const [autoHidePasswordEnabled, setAutoHidePasswordEnabled] = useState(true)
+  const [autoHidePasswordSeconds, setAutoHidePasswordSeconds] = useState(5)
 
   const {
     masterPassword,
@@ -48,7 +50,11 @@ export default function HomePage() {
     visiblePassword,
     entryError,
     entryLoading,
-  } = useVaultEntries(masterVerified)
+    autoHideSeconds,
+  } = useVaultEntries(masterVerified, {
+    autoHideEnabled: autoHidePasswordEnabled,
+    autoHideSecondsSetting: autoHidePasswordSeconds,
+  })
 
   const entryModal = useEntryModal()
 
@@ -143,9 +149,19 @@ export default function HomePage() {
     window.ipc.send('settings-get', null)
     const cleanupSettings = window.ipc.on('settings-current', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
-      const { minimizeOnClose } = payload as { minimizeOnClose?: unknown }
+      const { minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds } = payload as {
+        minimizeOnClose?: unknown
+        autoHidePasswordEnabled?: unknown
+        autoHidePasswordSeconds?: unknown
+      }
       if (typeof minimizeOnClose === 'boolean') {
         setMinimizeOnClose(minimizeOnClose)
+      }
+      if (typeof autoHidePasswordEnabled === 'boolean') {
+        setAutoHidePasswordEnabled(autoHidePasswordEnabled)
+      }
+      if (typeof autoHidePasswordSeconds === 'number') {
+        setAutoHidePasswordSeconds(autoHidePasswordSeconds)
       }
     })
     return () => {
@@ -220,6 +236,16 @@ export default function HomePage() {
     setMinimizeOnClose(value)
     window.ipc.send('settings-set', { key: 'minimizeOnClose', value })
     window.ipc.send('settings-set', { key: 'closePromptShown', value: true })
+  }
+
+  const handleToggleAutoHidePassword = (value: boolean) => {
+    setAutoHidePasswordEnabled(value)
+    window.ipc.send('settings-set', { key: 'autoHidePasswordEnabled', value })
+  }
+
+  const handleChangeAutoHidePasswordSeconds = (value: number) => {
+    setAutoHidePasswordSeconds(value)
+    window.ipc.send('settings-set', { key: 'autoHidePasswordSeconds', value })
   }
 
   return (
@@ -318,6 +344,7 @@ export default function HomePage() {
             visiblePassword={visiblePassword}
             entryError={entryError}
             entryLoading={entryLoading}
+            autoHideSeconds={autoHideSeconds}
             onView={viewEntry}
             onRemove={removeEntry}
             onNew={entryModal.openAdd}
@@ -399,8 +426,12 @@ export default function HomePage() {
           onClose={handleCloseSettings}
           vaultPath={vaultPath}
           minimizeOnClose={minimizeOnClose}
+          autoHidePasswordEnabled={autoHidePasswordEnabled}
+          autoHidePasswordSeconds={autoHidePasswordSeconds}
           onChangeVault={handleChangeVaultLocation}
           onToggleMinimize={handleToggleMinimizeOnClose}
+          onToggleAutoHidePassword={handleToggleAutoHidePassword}
+          onChangeAutoHidePasswordSeconds={handleChangeAutoHidePasswordSeconds}
         />
       </div>
 

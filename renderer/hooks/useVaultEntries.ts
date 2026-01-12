@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 type VaultEntry = {
   id: string
@@ -6,13 +6,19 @@ type VaultEntry = {
   username?: string
 }
 
-export function useVaultEntries(masterVerified: boolean) {
+export function useVaultEntries(
+  masterVerified: boolean,
+  options: { autoHideEnabled: boolean; autoHideSecondsSetting: number }
+) {
   const [entries, setEntries] = useState<VaultEntry[]>([])
   const [error, setError] = useState<string | null>(null)
   const [visibleId, setVisibleId] = useState<string | null>(null)
   const [visiblePassword, setVisiblePassword] = useState<string | null>(null)
   const [entryError, setEntryError] = useState<string | null>(null)
   const [entryLoading, setEntryLoading] = useState(false)
+  const autoHideTimerRef = useRef<number | null>(null)
+  const autoHideIntervalRef = useRef<number | null>(null)
+  const [autoHideSeconds, setAutoHideSeconds] = useState<number | null>(null)
 
   useEffect(() => {
     const cleanupList = window.ipc.on('vault-list-result', (payload: unknown) => {
@@ -105,6 +111,38 @@ export function useVaultEntries(masterVerified: boolean) {
   }, [])
 
   useEffect(() => {
+    if (autoHideTimerRef.current) {
+      window.clearTimeout(autoHideTimerRef.current)
+      autoHideTimerRef.current = null
+    }
+    if (autoHideIntervalRef.current) {
+      window.clearInterval(autoHideIntervalRef.current)
+      autoHideIntervalRef.current = null
+    }
+    if (options.autoHideEnabled && visibleId && visiblePassword && !entryLoading && !entryError) {
+      setAutoHideSeconds(options.autoHideSecondsSetting)
+      autoHideIntervalRef.current = window.setInterval(() => {
+        setAutoHideSeconds((prev) => (prev && prev > 1 ? prev - 1 : 1))
+      }, 1000)
+      autoHideTimerRef.current = window.setTimeout(() => {
+        closeEntry()
+      }, options.autoHideSecondsSetting * 1000)
+    } else {
+      setAutoHideSeconds(null)
+    }
+    return () => {
+      if (autoHideTimerRef.current) {
+        window.clearTimeout(autoHideTimerRef.current)
+        autoHideTimerRef.current = null
+      }
+      if (autoHideIntervalRef.current) {
+        window.clearInterval(autoHideIntervalRef.current)
+        autoHideIntervalRef.current = null
+      }
+    }
+  }, [visibleId, visiblePassword, entryLoading, entryError, closeEntry, options.autoHideEnabled, options.autoHideSecondsSetting])
+
+  useEffect(() => {
     if (masterVerified) {
       refresh()
     } else {
@@ -128,5 +166,6 @@ export function useVaultEntries(masterVerified: boolean) {
     visiblePassword,
     entryError,
     entryLoading,
+    autoHideSeconds,
   }
 }

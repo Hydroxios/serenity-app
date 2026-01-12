@@ -6,6 +6,8 @@ export function registerSettingsHandlers(store: Store<SerenityStore>) {
   ipcMain.on('settings-get', (event) => {
     event.reply('settings-current', {
       minimizeOnClose: store.get('minimizeOnClose', false),
+      autoHidePasswordEnabled: store.get('autoHidePasswordEnabled', true),
+      autoHidePasswordSeconds: store.get('autoHidePasswordSeconds', 5),
     })
   })
 
@@ -16,6 +18,15 @@ export function registerSettingsHandlers(store: Store<SerenityStore>) {
     }
     if (data?.key === 'closePromptShown' && typeof data.value === 'boolean') {
       store.set('closePromptShown', data.value)
+    }
+    if (data?.key === 'autoHidePasswordEnabled' && typeof data.value === 'boolean') {
+      store.set('autoHidePasswordEnabled', data.value)
+    }
+    if (data?.key === 'autoHidePasswordSeconds' && typeof data.value === 'number') {
+      const allowed = [5, 10, 30]
+      if (allowed.includes(data.value)) {
+        store.set('autoHidePasswordSeconds', data.value)
+      }
     }
   })
 }

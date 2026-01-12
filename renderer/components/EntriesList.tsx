@@ -5,6 +5,7 @@ type EntriesListProps = {
   error?: string | null
   visibleId?: string | null
   visiblePassword?: string | null
+  autoHideSeconds?: number | null
   entryError?: string | null
   entryLoading?: boolean
   onNew?: () => void
@@ -18,6 +19,7 @@ export default function EntriesList({
   error,
   visibleId,
   visiblePassword,
+  autoHideSeconds,
   entryError,
   entryLoading,
   onNew,
@@ -146,7 +148,7 @@ export default function EntriesList({
                 </div>
               </div>
               <div
-                className={`relative group text-xs font-mono whitespace-nowrap flex items-center justify-center ${
+                className={`relative group text-xs font-mono whitespace-nowrap flex items-center justify-center gap-2 ${
                   visibleId === entry.id && visiblePassword && !entryLoading && !entryError
                     ? 'text-gray-500 cursor-pointer'
                     : 'text-gray-500'
@@ -163,6 +165,11 @@ export default function EntriesList({
                   entryLoading ? 'Loading...' : entryError ? `Error: ${entryError}` : visiblePassword || '*****'
                 ) : (
                   '*****'
+                )}
+                {visibleId === entry.id && visiblePassword && !entryLoading && !entryError && autoHideSeconds && (
+                  <span className="text-[9px] tracking-[0.25em] uppercase text-gray-600">
+                    {autoHideSeconds}s
+                  </span>
                 )}
                 {visibleId === entry.id && visiblePassword && !entryLoading && !entryError && (
                   <span

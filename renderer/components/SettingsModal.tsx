@@ -4,18 +4,26 @@ type SettingsModalProps = {
   open: boolean
   vaultPath: string
   minimizeOnClose: boolean
+  autoHidePasswordEnabled: boolean
+  autoHidePasswordSeconds: number
   onClose: () => void
   onChangeVault: () => void
   onToggleMinimize: (value: boolean) => void
+  onToggleAutoHidePassword: (value: boolean) => void
+  onChangeAutoHidePasswordSeconds: (value: number) => void
 }
 
 export default function SettingsModal({
   open,
   vaultPath,
   minimizeOnClose,
+  autoHidePasswordEnabled,
+  autoHidePasswordSeconds,
   onClose,
   onChangeVault,
   onToggleMinimize,
+  onToggleAutoHidePassword,
+  onChangeAutoHidePasswordSeconds,
 }: SettingsModalProps) {
   const [animateIn, setAnimateIn] = useState(false)
   const [isVisible, setIsVisible] = useState(false)
@@ -169,6 +177,45 @@ export default function SettingsModal({
                         }`}
                     />
                   </button>
+                </div>
+
+                <div className="mt-4 pt-4 border-t border-white/5 flex items-center justify-between gap-6">
+                  <div>
+                    <h4 className="text-xs text-gray-300 mb-0.5">Masquage auto du mot de passe</h4>
+                    <p className="text-[9px] text-gray-600 uppercase tracking-widest">
+                      Cache après {autoHidePasswordSeconds}s
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={autoHidePasswordEnabled}
+                    onClick={() => onToggleAutoHidePassword(!autoHidePasswordEnabled)}
+                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-all duration-300 border ${autoHidePasswordEnabled ? 'bg-white border-white' : 'bg-transparent border-white/20'
+                      }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full transition-all duration-300 ${autoHidePasswordEnabled ? 'translate-x-[1.25rem] bg-black' : 'translate-x-1 bg-gray-600'
+                        }`}
+                    />
+                  </button>
+                </div>
+
+                <div className={`mt-3 flex items-center gap-3 ${autoHidePasswordEnabled ? 'opacity-100' : 'opacity-60'}`}>
+                  {[5, 10, 30].map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => onChangeAutoHidePasswordSeconds(value)}
+                      aria-pressed={autoHidePasswordSeconds === value}
+                      className={`rounded-full border px-4 py-1 text-[9px] uppercase tracking-[0.25em] transition-all duration-300 ${
+                        autoHidePasswordSeconds === value
+                          ? 'border-white/40 text-white bg-white/5'
+                          : 'border-white/10 text-gray-500 hover:text-white hover:border-white/30'
+                      }`}
+                    >
+                      {value}s
+                    </button>
+                  ))}
                 </div>
               </div>
 

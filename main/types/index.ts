@@ -4,4 +4,6 @@ export type SerenityStore = {
   vaultPath?: string
   closePromptShown?: boolean
   minimizeOnClose?: boolean
+  autoHidePasswordEnabled?: boolean
+  autoHidePasswordSeconds?: number
 }
