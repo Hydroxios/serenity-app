@@ -26,3 +26,11 @@ npm run dev
 ## 🔒 Sécurité
 
 L'application utilise un système de chiffrement local pour gérer les fichiers `.vault` et `.sv`. Le mot de passe maître n'est jamais stocké en clair.
+
+---
+
+## 🔗 Liens
+
+| Projet | Lien |
+| :--- | :--- |
+| 🧩 **Extension Navigateur** | [github.com/Hydroxios/serenity-extension](https://github.com/Hydroxios/serenity-extension) |
