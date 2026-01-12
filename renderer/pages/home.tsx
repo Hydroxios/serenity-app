@@ -6,6 +6,7 @@ import MasterPrompt from '../components/MasterPrompt'
 import EntriesList from '../components/EntriesList'
 import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
+import SettingsModal from '../components/SettingsModal'
 import { useMasterPassword } from '../hooks/useMasterPassword'
 import { useVaultEntries } from '../hooks/useVaultEntries'
 import { useEntryModal } from '../hooks/useEntryModal'
@@ -17,6 +18,10 @@ export default function HomePage() {
   const [vaultError, setVaultError] = useState<string | null>(null)
   const [isExiting, setIsExiting] = useState(false)
   const [showClosePrompt, setShowClosePrompt] = useState(false)
+  const [hasMasterSetup, setHasMasterSetup] = useState(false)
+  const [needsMasterSetup, setNeedsMasterSetup] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [minimizeOnClose, setMinimizeOnClose] = useState(false)
 
   const {
     masterPassword,
@@ -69,7 +74,10 @@ export default function HomePage() {
         setMasterVerified(false)
         setMasterPassword('')
         setMasterConfirm('')
-        setRequireMasterConfirm(!hasMaster)
+        const hasMasterFlag = Boolean(hasMaster)
+        setRequireMasterConfirm(!hasMasterFlag)
+        setHasMasterSetup(hasMasterFlag)
+        setNeedsMasterSetup(!hasMasterFlag)
         setInteractionState('master')
       }
     })
@@ -132,6 +140,27 @@ export default function HomePage() {
   }, [])
 
   useEffect(() => {
+    window.ipc.send('settings-get', null)
+    const cleanupSettings = window.ipc.on('settings-current', (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      const { minimizeOnClose } = payload as { minimizeOnClose?: unknown }
+      if (typeof minimizeOnClose === 'boolean') {
+        setMinimizeOnClose(minimizeOnClose)
+      }
+    })
+    return () => {
+      cleanupSettings()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (needsMasterSetup && masterVerified) {
+      setHasMasterSetup(true)
+      setNeedsMasterSetup(false)
+    }
+  }, [needsMasterSetup, masterVerified])
+
+  useEffect(() => {
     const cleanupClosePrompt = window.ipc.on('close-prompt', () => {
       setShowClosePrompt(true)
     })
@@ -160,12 +189,37 @@ export default function HomePage() {
 
   const handleCloseMinimize = () => {
     setShowClosePrompt(false)
+    setMinimizeOnClose(true)
+    window.ipc.send('settings-set', { key: 'minimizeOnClose', value: true })
+    window.ipc.send('settings-set', { key: 'closePromptShown', value: true })
     window.ipc.send('close-choice', 'tray')
   }
 
   const handleCloseQuit = () => {
     setShowClosePrompt(false)
+    setMinimizeOnClose(false)
+    window.ipc.send('settings-set', { key: 'minimizeOnClose', value: false })
+    window.ipc.send('settings-set', { key: 'closePromptShown', value: true })
     window.ipc.send('close-choice', 'quit')
+  }
+
+  const handleOpenSettings = () => {
+    window.ipc.send('settings-get', null)
+    setShowSettings(true)
+  }
+
+  const handleCloseSettings = () => {
+    setShowSettings(false)
+  }
+
+  const handleChangeVaultLocation = () => {
+    window.ipc.send('save-vault-dialog', null)
+  }
+
+  const handleToggleMinimizeOnClose = (value: boolean) => {
+    setMinimizeOnClose(value)
+    window.ipc.send('settings-set', { key: 'minimizeOnClose', value })
+    window.ipc.send('settings-set', { key: 'closePromptShown', value: true })
   }
 
   return (
@@ -175,7 +229,7 @@ export default function HomePage() {
       </Head>
 
       {/* Title Bar Area */}
-      <div className="fixed top-0 left-0 w-full h-12 z-[60] flex items-center justify-between px-6 pointer-events-none" style={{ WebkitAppRegion: 'drag' } as any}>
+      <div className="fixed top-0 left-0 w-full h-12 z-[120] flex items-center justify-between px-6 pointer-events-none" style={{ WebkitAppRegion: 'drag' } as any}>
         <div className="flex-1" />
         <div className="pointer-events-auto">
           <WindowControls className="animate-fade-in" />
@@ -213,7 +267,7 @@ export default function HomePage() {
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-gray-900/40 via-black to-black opacity-50" />
         </div>
 
-        <div className={`z-10 flex flex-col items-center w-full max-w-2xl px-4 transition-opacity duration-700 ${masterVerified ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+        <div className={`z-10 flex flex-col items-center w-full max-w-2xl px-4 transition-opacity duration-700 ${masterVerified ? 'opacity-0 pointer-events-none' : 'opacity-100'} ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}>
           <div
             className={`absolute bottom-1/4 w-full flex justify-center transition-all duration-1000 delay-[600ms] ${animate ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8 pointer-events-none'
               }`}
@@ -255,7 +309,7 @@ export default function HomePage() {
           className={`absolute inset-0 flex items-center justify-center transition-all pt-16 ${masterVerified
             ? 'opacity-100 translate-y-0 duration-[2000ms] delay-500'
             : 'opacity-0 translate-y-4 duration-300 delay-0 pointer-events-none'
-            }`}
+            } ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}
         >
           <EntriesList
             entries={entries}
@@ -274,7 +328,7 @@ export default function HomePage() {
         {/* Relock Button */}
         <div
           className={`fixed bottom-8 right-8 z-[80] transition-all duration-700 ${masterVerified ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
-            }`}
+            } ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}
         >
           <button
             onClick={relock}
@@ -297,8 +351,35 @@ export default function HomePage() {
           </button>
         </div>
 
+        {/* Settings Button */}
+        <div
+          className={`fixed bottom-8 left-8 z-[80] transition-all duration-700 ${hasMasterSetup ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
+            } ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}
+        >
+          <button
+            onClick={handleOpenSettings}
+            className="group flex items-center gap-3 px-2.5 py-2.5 bg-white/5 border border-white/10 rounded-full hover:bg-white/10 hover:border-white/20 transition-all duration-300"
+            title="Settings"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-gray-500 group-hover:text-white transition-colors"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.87.34l-.06.06A2 2 0 0 1 3.3 17l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.5-1H2a2 2 0 0 1 0-4h.09a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06A2 2 0 0 1 6 3.3l.06.06a1.7 1.7 0 0 0 1.87.34H8a1.7 1.7 0 0 0 1-1.5V2a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 1 1.5h.07a1.7 1.7 0 0 0 1.87-.34l.06-.06A2 2 0 0 1 20.7 6l-.06.06a1.7 1.7 0 0 0-.34 1.87V8a1.7 1.7 0 0 0 1.5 1H22a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.5 1z" />
+            </svg>
+          </button>
+        </div>
+
         <NewEntryModal
-          open={entryModal.isOpen && masterVerified}
+          open={entryModal.isOpen && masterVerified && !showSettings}
           isSaving={entryModal.isSaving}
           isLoading={entryModal.isLoading}
           error={entryModal.error}
@@ -312,6 +393,14 @@ export default function HomePage() {
           onCancel={handleCloseCancel}
           onMinimize={handleCloseMinimize}
           onQuit={handleCloseQuit}
+        />
+        <SettingsModal
+          open={showSettings}
+          onClose={handleCloseSettings}
+          vaultPath={vaultPath}
+          minimizeOnClose={minimizeOnClose}
+          onChangeVault={handleChangeVaultLocation}
+          onToggleMinimize={handleToggleMinimizeOnClose}
         />
       </div>
 

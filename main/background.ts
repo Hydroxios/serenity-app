@@ -108,14 +108,20 @@ if (isProd) {
     if (isQuitting) return
     event.preventDefault()
 
+    const minimizeOnClose = store.get('minimizeOnClose', false)
+    if (minimizeOnClose) {
+      mainWindow?.hide()
+      return
+    }
+
     const closePromptShown = store.get('closePromptShown', false)
     if (!closePromptShown) {
-      store.set('closePromptShown', true)
       mainWindow.webContents.send('close-prompt')
       return
     }
 
-    mainWindow.hide()
+    isQuitting = true
+    app.quit()
   })
 
   if (isProd) {
