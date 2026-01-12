@@ -1,0 +1,289 @@
+import React, { useEffect, useState } from 'react'
+import Head from 'next/head'
+import WindowControls from '../components/WindowControls'
+import VaultPicker from '../components/VaultPicker'
+import MasterPrompt from '../components/MasterPrompt'
+import EntriesList from '../components/EntriesList'
+import NewEntryModal from '../components/NewEntryModal'
+import { useMasterPassword } from '../hooks/useMasterPassword'
+import { useVaultEntries } from '../hooks/useVaultEntries'
+import { useEntryModal } from '../hooks/useEntryModal'
+
+export default function HomePage() {
+  const [animate, setAnimate] = useState(false)
+  const [interactionState, setInteractionState] = useState<'intro' | 'picker' | 'master'>('intro')
+  const [vaultPath, setVaultPath] = useState('')
+  const [vaultError, setVaultError] = useState<string | null>(null)
+  const [isExiting, setIsExiting] = useState(false)
+
+  const {
+    masterPassword,
+    masterConfirm,
+    masterError,
+    masterVerified,
+    masterLoading,
+    requireMasterConfirm,
+    setMasterPassword,
+    setMasterConfirm,
+    setMasterError,
+    setMasterVerified,
+    setRequireMasterConfirm,
+    verifyMaster,
+    relock
+  } = useMasterPassword()
+
+  const {
+    entries,
+    error: entriesError,
+    removeEntry,
+    viewEntry,
+    visibleId,
+    visiblePassword,
+    entryError,
+    entryLoading,
+  } = useVaultEntries(masterVerified)
+
+  const entryModal = useEntryModal()
+
+  useEffect(() => {
+    // Start animation shortly after mount
+    const timer = setTimeout(() => {
+      setAnimate(true)
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    window.ipc.send('get-vault-path', null)
+    const cleanupStored = window.ipc.on('vault-path-loaded', (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') {
+        return
+      }
+      const { path, hasMaster } = payload as { path?: unknown; hasMaster?: unknown }
+      if (typeof path === 'string' && path.trim()) {
+        setVaultPath(path)
+        setVaultError(null)
+        setMasterError(null)
+        setMasterVerified(false)
+        setMasterPassword('')
+        setMasterConfirm('')
+        setRequireMasterConfirm(!hasMaster)
+        setInteractionState('master')
+      }
+    })
+    const cleanupMissing = window.ipc.on('vault-path-missing', () => {
+      setVaultPath('')
+      setVaultError('Vault file not found. Please select a new location.')
+      setInteractionState('picker')
+    })
+    const cleanupInvalid = window.ipc.on('vault-path-invalid', (message: unknown) => {
+      setVaultPath('')
+      setVaultError(typeof message === 'string' ? message : 'Invalid vault file.')
+      setInteractionState('picker')
+    })
+
+    // Listen for the selected path from the main process
+    const cleanup = window.ipc.on('vault-location-selected', (path: unknown) => {
+      if (typeof path === 'string') {
+        setVaultPath(path)
+        setVaultError(null)
+      }
+    })
+    return () => {
+      cleanupStored()
+      cleanupMissing()
+      cleanupInvalid()
+      cleanup()
+    }
+  }, [])
+
+  useEffect(() => {
+    const cleanupCreated = window.ipc.on('vault-created', () => {
+      setVaultError(null)
+      setMasterError(null)
+      setMasterVerified(false)
+      setMasterPassword('')
+      setMasterConfirm('')
+      setRequireMasterConfirm(true)
+      setIsExiting(true)
+      setTimeout(() => {
+        setInteractionState('master')
+        setIsExiting(false)
+      }, 400) // Slightly less than animation duration to ensure snap
+    })
+    const cleanupError = window.ipc.on('vault-create-error', (message: unknown) => {
+      setVaultError(typeof message === 'string' ? message : 'Failed to create vault.')
+    })
+    return () => {
+      cleanupCreated()
+      cleanupError()
+    }
+  }, [])
+
+  useEffect(() => {
+    const cleanupVerified = window.ipc.on('master-password-verified', () => {
+      // Any additional home-specific logic on verification if needed
+    })
+    return () => {
+      cleanupVerified()
+    }
+  }, [])
+
+  const handleSelectVault = () => {
+    window.ipc.send('save-vault-dialog', null)
+  }
+
+  const handleCreateVault = () => {
+    if (vaultPath) {
+      window.ipc.send('create-vault', vaultPath)
+    }
+  }
+
+  const handleVerifyMaster = () => {
+    verifyMaster(vaultPath)
+  }
+
+  return (
+    <React.Fragment>
+      <Head>
+        <title>Serenity</title>
+      </Head>
+
+      {/* Title Bar Area */}
+      <div className="fixed top-0 left-0 w-full h-12 z-[60] flex items-center justify-between px-6 pointer-events-none" style={{ WebkitAppRegion: 'drag' } as any}>
+        <div className="flex-1" />
+        <div className="pointer-events-auto">
+          <WindowControls className="animate-fade-in" />
+        </div>
+      </div>
+
+      {/* Main Title - Animated from center to top-left */}
+      <div
+        className={`fixed z-[80] transition-all cubic-bezier(0.22, 1, 0.36, 1) pointer-events-none ${masterVerified
+          ? 'top-[20px] left-6 translate-x-0 translate-y-0 duration-[1200ms]'
+          : 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 duration-500'
+          }`}
+      >
+        <div
+          className={`flex flex-col items-center transition-all cubic-bezier(0.22, 1, 0.36, 1) ${masterVerified
+            ? 'scale-[0.22] origin-top-left translate-y-0 duration-[1200ms]'
+            : animate ? '-translate-y-20 scale-90 duration-500' : 'translate-y-0 scale-100 duration-500'
+            }`}
+        >
+          <h1 className={`font-thin transition-all duration-300 uppercase select-none ${masterVerified
+            ? 'text-5xl tracking-[0.3em] font-light text-white opacity-100'
+            : 'text-5xl md:text-7xl tracking-[0.5em] text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-400 opacity-100'
+            }`}>
+            SERENITY
+          </h1>
+          <div
+            className={`h-[1px] bg-gradient-to-r from-transparent via-white/50 to-transparent w-32 mt-6 transition-all duration-1000 ${masterVerified ? 'opacity-0 scale-x-0' : animate ? 'opacity-100 scale-x-100 delay-500' : 'opacity-0 scale-x-0'
+              }`}
+          />
+        </div>
+      </div>
+
+      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center relative overflow-hidden selection:bg-white selection:text-black">
+        <div className={`absolute inset-0 transition-opacity duration-1000 ${masterVerified ? 'opacity-20' : 'opacity-100'}`}>
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-gray-900/40 via-black to-black opacity-50" />
+        </div>
+
+        <div className={`z-10 flex flex-col items-center w-full max-w-2xl px-4 transition-opacity duration-700 ${masterVerified ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+          <div
+            className={`absolute bottom-1/4 w-full flex justify-center transition-all duration-1000 delay-[600ms] ${animate ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8 pointer-events-none'
+              }`}
+          >
+            {interactionState === 'intro' ? (
+              <div
+                onClick={() => setInteractionState('picker')}
+                className="group relative px-10 py-3 bg-transparent overflow-hidden border border-white/20 rounded-full transition-all duration-300 hover:border-white/50 hover:bg-white/5 cursor-pointer"
+              >
+                <span className="relative text-xs font-medium tracking-[0.3em] uppercase text-gray-300 group-hover:text-white transition-colors">
+                  Continuer
+                </span>
+              </div>
+            ) : interactionState === 'picker' ? (
+              <VaultPicker
+                vaultPath={vaultPath}
+                vaultError={vaultError}
+                isExiting={isExiting}
+                onBrowse={handleSelectVault}
+                onContinue={handleCreateVault}
+              />
+            ) : (
+              <MasterPrompt
+                masterPassword={masterPassword}
+                masterConfirm={masterConfirm}
+                masterError={masterError}
+                masterVerified={masterVerified}
+                masterLoading={masterLoading}
+                requireConfirm={requireMasterConfirm}
+                onPasswordChange={setMasterPassword}
+                onConfirmChange={setMasterConfirm}
+                onSubmit={handleVerifyMaster}
+              />
+            )}
+          </div>
+        </div>
+
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-all pt-16 ${masterVerified
+            ? 'opacity-100 translate-y-0 duration-[2000ms] delay-500'
+            : 'opacity-0 translate-y-4 duration-300 delay-0 pointer-events-none'
+            }`}
+        >
+          <EntriesList
+            entries={entries}
+            error={entriesError}
+            visibleId={visibleId}
+            visiblePassword={visiblePassword}
+            entryError={entryError}
+            entryLoading={entryLoading}
+            onView={viewEntry}
+            onRemove={removeEntry}
+            onNew={entryModal.openAdd}
+            onEdit={(entry) => entryModal.openEdit(entry)}
+          />
+        </div>
+
+        {/* Relock Button */}
+        <div
+          className={`fixed bottom-8 right-8 z-[80] transition-all duration-700 ${masterVerified ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
+            }`}
+        >
+          <button
+            onClick={relock}
+            className="group flex items-center gap-3 px-2.5 py-2.5 bg-white/5 border border-white/10 rounded-full hover:bg-white/10 hover:border-white/20 transition-all duration-300"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-gray-500 group-hover:text-white transition-colors"
+            >
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </button>
+        </div>
+
+        <NewEntryModal
+          open={entryModal.isOpen && masterVerified}
+          isSaving={entryModal.isSaving}
+          isLoading={entryModal.isLoading}
+          error={entryModal.error}
+          mode={entryModal.mode}
+          initial={entryModal.initial}
+          onClose={entryModal.close}
+          onSubmit={entryModal.submit}
+        />
+      </div>
+
+    </React.Fragment>
+  )
+}

@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useState } from 'react'
+
+type VaultEntry = {
+  id: string
+  url: string
+  username?: string
+}
+
+export function useVaultEntries(masterVerified: boolean) {
+  const [entries, setEntries] = useState<VaultEntry[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [visibleId, setVisibleId] = useState<string | null>(null)
+  const [visiblePassword, setVisiblePassword] = useState<string | null>(null)
+  const [entryError, setEntryError] = useState<string | null>(null)
+  const [entryLoading, setEntryLoading] = useState(false)
+
+  useEffect(() => {
+    const cleanupList = window.ipc.on('vault-list-result', (payload: unknown) => {
+      if (!Array.isArray(payload)) return
+
+      const legacy = payload.filter((value) => typeof value === 'string') as string[]
+      if (legacy.length) {
+        setEntries(legacy.map((url) => ({ id: url, url })))
+        setError(null)
+        return
+      }
+
+      const entries = payload
+        .filter((value) => value && typeof value === 'object')
+        .map((value) => {
+          const entry = value as { id?: unknown; url?: unknown; username?: unknown }
+          if (typeof entry.id !== 'string' || typeof entry.url !== 'string') return null
+          return {
+            id: entry.id,
+            url: entry.url,
+            username: typeof entry.username === 'string' ? entry.username : undefined,
+          }
+        })
+        .filter((entry) => Boolean(entry)) as VaultEntry[]
+      setEntries(entries)
+      setError(null)
+    })
+    const cleanupListError = window.ipc.on('vault-list-error', (message: unknown) => {
+      setError(typeof message === 'string' ? message : 'Failed to load entries.')
+    })
+    const cleanupRemoveError = window.ipc.on('vault-remove-error', (message: unknown) => {
+      setError(typeof message === 'string' ? message : 'Failed to remove entry.')
+    })
+    const cleanupRemoveResult = window.ipc.on('vault-remove-result', () => {
+      setError(null)
+    })
+    const cleanupGetResult = window.ipc.on('vault-get-result', (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      const { id, url, password } = payload as { id?: unknown; url?: unknown; password?: unknown }
+      if (typeof id === 'string' && typeof url === 'string' && typeof password === 'string') {
+        if (visibleId && id !== visibleId) return
+        setVisibleId(id)
+        setVisiblePassword(password)
+        setEntryError(null)
+        setEntryLoading(false)
+      }
+    })
+    const cleanupGetError = window.ipc.on('vault-get-error', (message: unknown) => {
+      setEntryError(typeof message === 'string' ? message : 'Failed to load entry.')
+      setEntryLoading(false)
+    })
+    return () => {
+      cleanupList()
+      cleanupListError()
+      cleanupRemoveError()
+      cleanupRemoveResult()
+      cleanupGetResult()
+      cleanupGetError()
+    }
+  }, [])
+
+  const refresh = useCallback(() => {
+    window.ipc.send('vault-list', null)
+  }, [])
+
+  const removeEntry = useCallback((id: string) => {
+    window.ipc.send('vault-remove', id)
+  }, [])
+
+  const viewEntry = useCallback((id: string) => {
+    if (visibleId === id) {
+      setVisibleId(null)
+      setVisiblePassword(null)
+      setEntryError(null)
+      setEntryLoading(false)
+      return
+    }
+    setEntryLoading(true)
+    setEntryError(null)
+    setVisibleId(id)
+    setVisiblePassword(null)
+    window.ipc.send('vault-get', id)
+  }, [visibleId])
+
+  const closeEntry = useCallback(() => {
+    setVisibleId(null)
+    setVisiblePassword(null)
+    setEntryError(null)
+    setEntryLoading(false)
+  }, [])
+
+  useEffect(() => {
+    if (masterVerified) {
+      refresh()
+    } else {
+      setEntries([])
+      setError(null)
+      setVisibleId(null)
+      setVisiblePassword(null)
+      setEntryError(null)
+      setEntryLoading(false)
+    }
+  }, [masterVerified, refresh])
+
+  return {
+    entries,
+    error,
+    refresh,
+    removeEntry,
+    viewEntry,
+    closeEntry,
+    visibleId,
+    visiblePassword,
+    entryError,
+    entryLoading,
+  }
+}

@@ -1,0 +1,14 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-black text-white antialiased;
+    user-select: none;
+  }
+}
+
+@layer components {
+  /* Add any component styles if needed */
+}
