@@ -127,10 +127,10 @@ export default function EntriesList({
           {entries.map((entry) => (
             <div
               key={entry.id}
-              className="border border-white/10 rounded-lg px-4 py-3 flex items-center justify-between bg-white/5 hover:bg-white/10 transition-colors"
+              className="border border-white/10 rounded-lg px-4 py-3 grid grid-cols-[1fr_150px_160px] items-center gap-4 bg-white/5 hover:bg-white/10 transition-colors"
             >
               <div className="min-w-0 flex items-center gap-3">
-                <div className="flex items-center justify-center w-8 h-8 rounded-full bg-white/5 border border-white/10 overflow-hidden">
+                <div className="flex items-center justify-center w-8 h-8 rounded-full bg-white/5 border border-white/10 overflow-hidden shrink-0">
                   <Favicon url={entry.url} />
                 </div>
                 <div className="min-w-0">
@@ -144,14 +144,14 @@ export default function EntriesList({
                   )}
                 </div>
               </div>
-              <div className="text-xs text-gray-500 font-mono whitespace-nowrap flex items-center justify-center min-w-[80px]">
+              <div className="text-xs text-gray-500 font-mono whitespace-nowrap flex items-center justify-center">
                 {visibleId === entry.id ? (
                   entryLoading ? 'Loading...' : entryError ? `Error: ${entryError}` : visiblePassword || '*****'
                 ) : (
                   '*****'
                 )}
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center justify-end gap-3">
                 <button
                   onClick={() => onView?.(entry.id)}
                   className="p-2 text-gray-400 hover:text-white transition-colors"
