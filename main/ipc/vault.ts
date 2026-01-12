@@ -12,6 +12,7 @@ import {
     setVaultPath,
     updateEntryById,
     verifyOrInitializeMasterPassword,
+    changeMasterPassword,
 } from '../services/vault'
 import { getMasterPassword, setMasterPassword } from '../services/session'
 import type { SerenityStore } from '../types'
@@ -260,6 +261,28 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
                 const message = error instanceof Error ? error.message : 'Invalid vault file.'
                 event.reply('vault-path-invalid', message)
             }
+        }
+    })
+
+    ipcMain.on('change-master-password', async (event, payload: unknown) => {
+        const data = payload as { currentPassword?: unknown; newPassword?: unknown }
+        const currentPassword = typeof data?.currentPassword === 'string' ? data.currentPassword.trim() : ''
+        const newPassword = typeof data?.newPassword === 'string' ? data.newPassword.trim() : ''
+        if (!currentPassword || !newPassword) {
+            event.reply('master-password-change-error', 'Current and new passwords are required.')
+            return
+        }
+        if (currentPassword === newPassword) {
+            event.reply('master-password-change-error', 'New password must be different.')
+            return
+        }
+        try {
+            await changeMasterPassword(currentPassword, newPassword)
+            setMasterPassword(newPassword)
+            event.reply('master-password-changed', null)
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to change master password.'
+            event.reply('master-password-change-error', message)
         }
     })
 }

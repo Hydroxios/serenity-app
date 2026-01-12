@@ -329,6 +329,25 @@ export const verifyOrInitializeMasterPassword = async (
   return { initialized }
 }
 
+export const changeMasterPassword = async (
+  currentPassword: string,
+  newPassword: string,
+  filePath?: string
+) => {
+  if (!currentPassword || !newPassword) {
+    throw new Error('Current and new passwords are required.')
+  }
+  if (currentPassword === newPassword) {
+    throw new Error('New password must be different.')
+  }
+
+  const { entries, vault } = await getEntries(currentPassword, filePath)
+  const newDerivedKey = deriveKey(newPassword, vault.kdf)
+  const newMasterKey = crypto.randomBytes(32)
+  vault.master_key_wrap = encryptWithKey(newMasterKey, newDerivedKey)
+  await saveEntries(entries, newMasterKey, vault)
+}
+
 const getEntries = async (masterPassword: string, filePath?: string) => {
   const vault = await loadVault(filePath)
   if (!vault.master_key_wrap) {
