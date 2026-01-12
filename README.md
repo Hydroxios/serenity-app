@@ -1,38 +1,28 @@
-<p align="center"><img src="https://i.imgur.com/a9QWW0v.png"></p>
+# 🖥️ Serenity Desktop
 
-## Usage
+Cette partie du projet contient l'application de bureau principale pour **Serenity**.
 
-### Create an App
+## 🚀 Lancement Rapide
 
-```
-# with npx
-$ npx create-nextron-app my-app --example with-tailwindcss
-
-# with yarn
-$ yarn create nextron-app my-app --example with-tailwindcss
-
-# with pnpm
-$ pnpm dlx create-nextron-app my-app --example with-tailwindcss
+```bash
+npm install
+npm run dev
 ```
 
-### Install Dependencies
+## 🛠️ Commandes Disponibles
 
-```
-$ cd my-app
+| Commande | Description |
+| :--- | :--- |
+| `npm run dev` | Lance l'application en mode développement avec Hot Reloading. |
+| `npm run build` | Compile l'application pour la production (multi-plateforme). |
+| `npm run postinstall` | Installe les dépendances natives d'Electron. |
 
-# using yarn or npm
-$ yarn (or `npm install`)
+## 📁 Structure du Projet
 
-# using pnpm
-$ pnpm install --shamefully-hoist
-```
+- `main/` : Code du processus principal Electron (gestion des fichiers, sécurité, fenêtres).
+- `renderer/` : Interface utilisateur construite avec Next.js et Tailwind CSS.
+- `resources/` : Icônes et assets de l'application.
 
-### Use it
+## 🔒 Sécurité
 
-```
-# development mode
-$ yarn dev (or `npm run dev` or `pnpm run dev`)
-
-# production build
-$ yarn build (or `npm run build` or `pnpm run build`)
-```
+L'application utilise un système de chiffrement local pour gérer les fichiers `.vault` et `.sv`. Le mot de passe maître n'est jamais stocké en clair.
