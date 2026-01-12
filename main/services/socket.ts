@@ -48,6 +48,7 @@ const handleUpsert = async (payload: VaultUpsertPayload) => {
   if (upsertHandler) {
     upsertHandler(url)
   }
+  broadcastEvent('vault.entries-updated', { url })
   return { saved: true }
 }
 
@@ -67,6 +68,7 @@ const handleRemove = async (payload: VaultRemovePayload) => {
   if (upsertHandler) {
     upsertHandler(url)
   }
+  broadcastEvent('vault.entries-updated', { url })
   return { removed: true }
 }
 
@@ -197,4 +199,9 @@ export const setSocketMasterPassword = (password: string | null, ttlMs?: number 
 
 export const setSocketUpsertHandler = (handler: ((url: string) => void) | null) => {
   upsertHandler = handler
+}
+
+export const notifyVaultEntriesUpdated = (url: string) => {
+  if (!url) return
+  broadcastEvent('vault.entries-updated', { url })
 }

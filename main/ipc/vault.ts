@@ -15,6 +15,7 @@ import {
     changeMasterPassword,
 } from '../services/vault'
 import { getMasterPassword, setMasterPassword } from '../services/session'
+import { notifyVaultEntriesUpdated } from '../services/socket'
 import type { SerenityStore } from '../types'
 
 export function registerVaultHandlers(store: Store<SerenityStore>) {
@@ -106,6 +107,9 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             const urls = await listVaultUrls(password)
             event.reply('vault-remove-result', url)
             event.reply('vault-list-result', urls)
+            if (url.includes('://')) {
+                notifyVaultEntriesUpdated(url)
+            }
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to remove entry.'
             event.reply('vault-remove-error', message)
@@ -192,6 +196,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             const urls = await listVaultUrls(password)
             event.reply('vault-add-result', url.trim())
             event.reply('vault-list-result', urls)
+            notifyVaultEntriesUpdated(url.trim())
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to add entry.'
             event.reply('vault-add-error', message)
@@ -239,6 +244,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             const urls = await listVaultUrls(password)
             event.reply('vault-update-result', id.trim())
             event.reply('vault-list-result', urls)
+            notifyVaultEntriesUpdated(url.trim())
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to update entry.'
             event.reply('vault-update-error', message)
