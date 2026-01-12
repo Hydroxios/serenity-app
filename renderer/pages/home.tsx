@@ -264,7 +264,7 @@ export default function HomePage() {
 
       {/* Main Title - Animated from center to top-left */}
       <div
-        className={`fixed z-[80] transition-all cubic-bezier(0.22, 1, 0.36, 1) pointer-events-none ${masterVerified
+        className={`fixed z-[90] transition-all cubic-bezier(0.22, 1, 0.36, 1) pointer-events-none ${masterVerified
           ? 'top-[20px] left-6 translate-x-0 translate-y-0 duration-[1200ms]'
           : 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 duration-500'
           }`}
@@ -275,9 +275,9 @@ export default function HomePage() {
             : animate ? '-translate-y-20 scale-90 duration-500' : 'translate-y-0 scale-100 duration-500'
             }`}
         >
-          <h1 className={`font-thin transition-all duration-300 uppercase select-none ${masterVerified
-            ? 'text-5xl tracking-[0.3em] font-light text-white opacity-100'
-            : 'text-5xl md:text-7xl tracking-[0.5em] text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-400 opacity-100'
+          <h1 className={`font-thin uppercase select-none text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-400 transition-all duration-500 ${masterVerified
+            ? 'text-5xl tracking-[0.3em] font-light'
+            : 'text-7xl tracking-[0.5em]'
             }`}>
             SERENITY
           </h1>
