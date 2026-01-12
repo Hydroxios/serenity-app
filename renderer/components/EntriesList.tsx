@@ -25,6 +25,7 @@ export default function EntriesList({
   onEdit,
   onRemove,
 }: EntriesListProps) {
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const Favicon = ({ url }: { url: string }) => {
     const [loaded, setLoaded] = useState(false)
     const [failed, setFailed] = useState(false)
@@ -144,11 +145,33 @@ export default function EntriesList({
                   )}
                 </div>
               </div>
-              <div className="text-xs text-gray-500 font-mono whitespace-nowrap flex items-center justify-center">
+              <div
+                className={`relative group text-xs font-mono whitespace-nowrap flex items-center justify-center ${
+                  visibleId === entry.id && visiblePassword && !entryLoading && !entryError
+                    ? 'text-gray-500 cursor-pointer'
+                    : 'text-gray-500'
+                }`}
+                onClick={() => {
+                  if (visibleId === entry.id && visiblePassword && !entryLoading && !entryError) {
+                    window.ipc.send('clipboard-write', visiblePassword)
+                    setCopiedId(entry.id)
+                    window.setTimeout(() => setCopiedId((prev) => (prev === entry.id ? null : prev)), 1500)
+                  }
+                }}
+              >
                 {visibleId === entry.id ? (
                   entryLoading ? 'Loading...' : entryError ? `Error: ${entryError}` : visiblePassword || '*****'
                 ) : (
                   '*****'
+                )}
+                {visibleId === entry.id && visiblePassword && !entryLoading && !entryError && (
+                  <span
+                    className={`absolute -top-7 left-1/2 -translate-x-1/2 rounded-md border border-white/10 bg-black/80 px-2 py-1 text-[9px] tracking-[0.2em] uppercase text-gray-400 shadow-lg transition-opacity ${
+                      copiedId === entry.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    {copiedId === entry.id ? 'Copié' : 'Clique pour copier'}
+                  </span>
                 )}
               </div>
               <div className="flex items-center justify-end gap-3">
