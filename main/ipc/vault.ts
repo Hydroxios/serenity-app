@@ -14,8 +14,9 @@ import {
     verifyOrInitializeMasterPassword,
 } from '../services/vault'
 import { getMasterPassword, setMasterPassword } from '../services/session'
+import type { SerenityStore } from '../types'
 
-export function registerVaultHandlers(store: Store<{ vaultPath?: string }>) {
+export function registerVaultHandlers(store: Store<SerenityStore>) {
     ipcMain.on('save-vault-dialog', async (event) => {
         const window = BrowserWindow.getFocusedWindow()
         const result = await dialog.showSaveDialog(window!, {

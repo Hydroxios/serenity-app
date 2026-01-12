@@ -1,2 +1,6 @@
 export * from './socket'
 export * from './vault'
+export type SerenityStore = {
+  vaultPath?: string
+  closePromptShown?: boolean
+}

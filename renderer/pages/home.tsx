@@ -5,6 +5,7 @@ import VaultPicker from '../components/VaultPicker'
 import MasterPrompt from '../components/MasterPrompt'
 import EntriesList from '../components/EntriesList'
 import NewEntryModal from '../components/NewEntryModal'
+import ClosePromptModal from '../components/ClosePromptModal'
 import { useMasterPassword } from '../hooks/useMasterPassword'
 import { useVaultEntries } from '../hooks/useVaultEntries'
 import { useEntryModal } from '../hooks/useEntryModal'
@@ -15,6 +16,7 @@ export default function HomePage() {
   const [vaultPath, setVaultPath] = useState('')
   const [vaultError, setVaultError] = useState<string | null>(null)
   const [isExiting, setIsExiting] = useState(false)
+  const [showClosePrompt, setShowClosePrompt] = useState(false)
 
   const {
     masterPassword,
@@ -129,6 +131,15 @@ export default function HomePage() {
     }
   }, [])
 
+  useEffect(() => {
+    const cleanupClosePrompt = window.ipc.on('close-prompt', () => {
+      setShowClosePrompt(true)
+    })
+    return () => {
+      cleanupClosePrompt()
+    }
+  }, [])
+
   const handleSelectVault = () => {
     window.ipc.send('save-vault-dialog', null)
   }
@@ -141,6 +152,20 @@ export default function HomePage() {
 
   const handleVerifyMaster = () => {
     verifyMaster(vaultPath)
+  }
+
+  const handleCloseCancel = () => {
+    setShowClosePrompt(false)
+  }
+
+  const handleCloseMinimize = () => {
+    setShowClosePrompt(false)
+    window.ipc.send('close-choice', 'tray')
+  }
+
+  const handleCloseQuit = () => {
+    setShowClosePrompt(false)
+    window.ipc.send('close-choice', 'quit')
   }
 
   return (
@@ -281,6 +306,12 @@ export default function HomePage() {
           initial={entryModal.initial}
           onClose={entryModal.close}
           onSubmit={entryModal.submit}
+        />
+        <ClosePromptModal
+          open={showClosePrompt}
+          onCancel={handleCloseCancel}
+          onMinimize={handleCloseMinimize}
+          onQuit={handleCloseQuit}
         />
       </div>
 

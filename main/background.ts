@@ -1,5 +1,5 @@
 import path from 'path'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
 import serve from 'electron-serve'
 import Store from 'electron-store'
 import { createWindow } from './helpers'
@@ -7,9 +7,62 @@ import { listVaultUrls } from './services/vault'
 import { setSocketUpsertHandler, startSocketServer, stopSocketServer } from './services/socket'
 import { getMasterPassword } from './services/session'
 import { registerIpcHandlers } from './ipc'
+import type { SerenityStore } from './types'
 
 const isProd = process.env.NODE_ENV === 'production'
-const store = new Store<{ vaultPath?: string }>({ name: 'serenity' })
+const store = new Store<SerenityStore>({ name: 'serenity' })
+let tray: Tray | null = null
+let mainWindow: BrowserWindow | null = null
+let isQuitting = false
+
+const getTrayIconPath = () => {
+  const iconName = process.platform === 'darwin' ? 'icon.icns' : 'icon.ico'
+  return path.join(app.getAppPath(), 'resources', iconName)
+}
+
+const createTray = () => {
+  if (tray) return
+  const iconPath = getTrayIconPath()
+  const image = nativeImage.createFromPath(iconPath)
+  tray = new Tray(image)
+  tray.setToolTip('Serenity')
+
+  tray.on('click', () => {
+    if (!mainWindow) return
+    if (mainWindow.isVisible()) {
+      mainWindow.hide()
+    } else {
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Afficher Serenity',
+      click: () => {
+        if (!mainWindow) return
+        mainWindow.show()
+        mainWindow.focus()
+      },
+    },
+    {
+      label: 'Masquer',
+      click: () => {
+        mainWindow?.hide()
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quitter',
+      click: () => {
+        isQuitting = true
+        app.quit()
+      },
+    },
+  ])
+  tray.setContextMenu(contextMenu)
+}
 
 if (isProd) {
   serve({ directory: 'app' })
@@ -40,13 +93,29 @@ if (isProd) {
     }
   })
 
-  const mainWindow = createWindow('main', {
+  mainWindow = createWindow('main', {
     width: 1280,
     height: 720,
     frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
     },
+  })
+
+  createTray()
+
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+
+    const closePromptShown = store.get('closePromptShown', false)
+    if (!closePromptShown) {
+      store.set('closePromptShown', true)
+      mainWindow.webContents.send('close-prompt')
+      return
+    }
+
+    mainWindow.hide()
   })
 
   if (isProd) {
@@ -58,8 +127,14 @@ if (isProd) {
   }
 })()
 
-app.on('window-all-closed', () => {
+app.on('before-quit', () => {
+  isQuitting = true
   stopSocketServer()
-  app.quit()
 })
 
+app.on('window-all-closed', () => {
+  if (process.platform === 'darwin') return
+  if (isQuitting) {
+    app.quit()
+  }
+})
