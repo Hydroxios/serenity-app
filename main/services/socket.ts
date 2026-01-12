@@ -10,6 +10,16 @@ let masterPassword: string | null = null
 let masterExpiresAt: number | null = null
 let upsertHandler: ((url: string) => void) | null = null
 
+const broadcastEvent = (event: string, data?: unknown) => {
+  if (!server) return
+  const payload = JSON.stringify({ event, data })
+  for (const client of server.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(payload)
+    }
+  }
+}
+
 const sendResponse = (socket: WebSocket, id: string | null, ok: boolean, data?: unknown, error?: string) => {
   const payload = JSON.stringify({
     id,
@@ -177,6 +187,11 @@ export const setSocketMasterPassword = (password: string | null, ttlMs?: number 
     masterExpiresAt = Date.now() + ttlMs
   } else {
     masterExpiresAt = null
+  }
+  if (password) {
+    broadcastEvent('vault.unlocked', { expiresAt: masterExpiresAt })
+  } else {
+    broadcastEvent('vault.locked', null)
   }
 }
 
