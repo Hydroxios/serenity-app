@@ -114,7 +114,10 @@ export default function HomePage() {
   }, [])
 
   useEffect(() => {
-    const cleanupCreated = window.ipc.on('vault-created', () => {
+    const cleanupCreated = window.ipc.on('vault-created', (payload: unknown) => {
+      if (typeof payload === 'string' && payload.trim()) {
+        setVaultPath(payload)
+      }
       setVaultError(null)
       setMasterError(null)
       setMasterVerified(false)

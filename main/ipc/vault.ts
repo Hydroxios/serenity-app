@@ -5,6 +5,7 @@ import {
     getEntryById,
     getPasswordForEntry,
     getVaultStatus,
+    hideVaultFile,
     listVaultUrls,
     removePasswordEntry,
     removePasswordForUrl,
@@ -44,7 +45,12 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             setVaultPath(filePath)
             store.set('vaultPath', filePath)
             await ensureVaultFile(filePath)
-            event.reply('vault-created', filePath)
+            const hiddenPath = await hideVaultFile(filePath)
+            if (hiddenPath !== filePath) {
+                setVaultPath(hiddenPath)
+                store.set('vaultPath', hiddenPath)
+            }
+            event.reply('vault-created', hiddenPath)
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to create vault.'
             event.reply('vault-create-error', message)
@@ -262,7 +268,13 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
                     event.reply('vault-path-missing', storedPath)
                     return
                 }
-                event.reply('vault-path-loaded', { path: storedPath, hasMaster: status.hasMaster })
+                const hiddenPath = await hideVaultFile(storedPath)
+                const resolvedPath = hiddenPath || storedPath
+                if (resolvedPath !== storedPath) {
+                    setVaultPath(resolvedPath)
+                    store.set('vaultPath', resolvedPath)
+                }
+                event.reply('vault-path-loaded', { path: resolvedPath, hasMaster: status.hasMaster })
             } catch (error) {
                 const message = error instanceof Error ? error.message : 'Invalid vault file.'
                 event.reply('vault-path-invalid', message)
