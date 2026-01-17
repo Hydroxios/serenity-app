@@ -12,3 +12,6 @@ files:
 publish: null
 win:
   icon: resources/icon.ico
+extraResources:
+  - from: resources/icon.ico
+    to: icon.ico

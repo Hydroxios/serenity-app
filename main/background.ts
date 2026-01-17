@@ -1,3 +1,4 @@
+import fs from 'fs'
 import path from 'path'
 import { app, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
 import serve from 'electron-serve'
@@ -15,9 +16,19 @@ let tray: Tray | null = null
 let mainWindow: BrowserWindow | null = null
 let isQuitting = false
 
+const resolveResourcePath = (fileName: string) => {
+  const candidates = [
+    path.join(process.resourcesPath, fileName),
+    path.join(process.resourcesPath, 'resources', fileName),
+    path.join(app.getAppPath(), 'resources', fileName),
+    path.join(app.getAppPath(), 'app', 'resources', fileName),
+  ]
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0]
+}
+
 const getTrayIconPath = () => {
   const iconName = process.platform === 'darwin' ? 'icon.icns' : 'icon.ico'
-  return path.join(app.getAppPath(), 'resources', iconName)
+  return resolveResourcePath(iconName)
 }
 
 const createTray = () => {
@@ -97,7 +108,7 @@ if (isProd) {
     width: 1280,
     height: 720,
     frame: false,
-    icon: path.join(app.getAppPath(), 'resources', 'icon.ico'),
+    icon: resolveResourcePath('icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
     },
