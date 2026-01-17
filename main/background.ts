@@ -97,6 +97,7 @@ if (isProd) {
     width: 1280,
     height: 720,
     frame: false,
+    icon: path.join(app.getAppPath(), 'resources', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
     },
