@@ -6,6 +6,7 @@ import Store from 'electron-store'
 import { createWindow } from './helpers'
 import { listVaultUrls } from './services/vault'
 import { setSocketUpsertHandler, startSocketServer, stopSocketServer } from './services/socket'
+import { initializeSyncService, stopSyncService } from './services/sync'
 import { getMasterPassword } from './services/session'
 import { registerIpcHandlers } from './ipc'
 import type { SerenityStore } from './types'
@@ -88,6 +89,7 @@ if (isProd) {
   registerIpcHandlers(store)
 
   startSocketServer()
+  await initializeSyncService(store)
   setSocketUpsertHandler(async () => {
     const password = getMasterPassword()
     if (!password) return
@@ -148,6 +150,7 @@ if (isProd) {
 app.on('before-quit', () => {
   isQuitting = true
   stopSocketServer()
+  stopSyncService()
 })
 
 app.on('window-all-closed', () => {

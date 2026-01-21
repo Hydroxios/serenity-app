@@ -6,4 +6,8 @@ export type SerenityStore = {
   minimizeOnClose?: boolean
   autoHidePasswordEnabled?: boolean
   autoHidePasswordSeconds?: number
+  syncEnabled?: boolean
+  syncSetupDone?: boolean
+  syncLastUpdatedAt?: number
+  deviceId?: string
 }

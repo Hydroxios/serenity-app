@@ -70,6 +70,9 @@ export function useVaultEntries(
       setEntryError(typeof message === 'string' ? message : 'Failed to load entry.')
       setEntryLoading(false)
     })
+    const cleanupRemoteUpdate = window.ipc.on('vault-remote-updated', () => {
+      refresh()
+    })
     return () => {
       cleanupList()
       cleanupListError()
@@ -77,8 +80,9 @@ export function useVaultEntries(
       cleanupRemoveResult()
       cleanupGetResult()
       cleanupGetError()
+      cleanupRemoteUpdate()
     }
-  }, [])
+  }, [refresh])
 
   const refresh = useCallback(() => {
     window.ipc.send('vault-list', null)

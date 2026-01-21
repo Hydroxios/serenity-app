@@ -17,6 +17,7 @@ import {
 } from '../services/vault'
 import { getMasterPassword, setMasterPassword } from '../services/session'
 import { notifyVaultEntriesUpdated } from '../services/socket'
+import { notifySyncVaultUpdated } from '../services/sync'
 import type { SerenityStore } from '../types'
 
 export function registerVaultHandlers(store: Store<SerenityStore>) {
@@ -51,6 +52,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
                 store.set('vaultPath', hiddenPath)
             }
             event.reply('vault-created', hiddenPath)
+            await notifySyncVaultUpdated()
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to create vault.'
             event.reply('vault-create-error', message)
@@ -69,6 +71,9 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             const result = await verifyOrInitializeMasterPassword(data.password, data.filePath)
             setMasterPassword(data.password)
             event.reply('master-password-verified', result)
+            if (result?.initialized) {
+                await notifySyncVaultUpdated()
+            }
         } catch (error) {
             setMasterPassword(null)
             const message = error instanceof Error ? error.message : 'Master password invalid.'
@@ -116,6 +121,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             if (url.includes('://')) {
                 notifyVaultEntriesUpdated(url)
             }
+            await notifySyncVaultUpdated()
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to remove entry.'
             event.reply('vault-remove-error', message)
@@ -203,6 +209,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             event.reply('vault-add-result', url.trim())
             event.reply('vault-list-result', urls)
             notifyVaultEntriesUpdated(url.trim())
+            await notifySyncVaultUpdated()
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to add entry.'
             event.reply('vault-add-error', message)
@@ -251,6 +258,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             event.reply('vault-update-result', id.trim())
             event.reply('vault-list-result', urls)
             notifyVaultEntriesUpdated(url.trim())
+            await notifySyncVaultUpdated()
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to update entry.'
             event.reply('vault-update-error', message)
@@ -298,6 +306,7 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
             await changeMasterPassword(currentPassword, newPassword)
             setMasterPassword(newPassword)
             event.reply('master-password-changed', null)
+            await notifySyncVaultUpdated()
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to change master password.'
             event.reply('master-password-change-error', message)

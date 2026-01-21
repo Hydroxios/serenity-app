@@ -6,11 +6,13 @@ type SettingsModalProps = {
   minimizeOnClose: boolean
   autoHidePasswordEnabled: boolean
   autoHidePasswordSeconds: number
+  syncEnabled: boolean
   onClose: () => void
   onChangeVault: () => void
   onToggleMinimize: (value: boolean) => void
   onToggleAutoHidePassword: (value: boolean) => void
   onChangeAutoHidePasswordSeconds: (value: number) => void
+  onToggleSync: (value: boolean) => void
 }
 
 export default function SettingsModal({
@@ -19,11 +21,13 @@ export default function SettingsModal({
   minimizeOnClose,
   autoHidePasswordEnabled,
   autoHidePasswordSeconds,
+  syncEnabled,
   onClose,
   onChangeVault,
   onToggleMinimize,
   onToggleAutoHidePassword,
   onChangeAutoHidePasswordSeconds,
+  onToggleSync,
 }: SettingsModalProps) {
   const [animateIn, setAnimateIn] = useState(false)
   const [isVisible, setIsVisible] = useState(false)
@@ -216,6 +220,44 @@ export default function SettingsModal({
                       {value}s
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Sync Section */}
+              <div className="group rounded-2xl border border-white/10 bg-white/5 p-6 hover:bg-white/[0.07] hover:border-white/20 transition-all duration-300 shadow-2xl">
+                <div className="flex items-center gap-3 mb-5">
+                  <div className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-gray-400 group-hover:text-white transition-colors">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M23 4v6h-6"></path>
+                      <path d="M1 20v-6h6"></path>
+                      <path d="M3.51 9a9 9 0 0 1 14.13-3.36L23 10"></path>
+                      <path d="M20.49 15a9 9 0 0 1-14.13 3.36L1 14"></path>
+                    </svg>
+                  </div>
+                  <h3 className="text-[10px] uppercase tracking-[0.4em] text-gray-500 font-bold">
+                    Synchronisation
+                  </h3>
+                </div>
+
+                <div className="flex items-center justify-between gap-6">
+                  <div>
+                    <h4 className="text-xs text-gray-300 mb-0.5">Sync LAN (P2P)</h4>
+                    <p className="text-[9px] text-gray-600 uppercase tracking-widest">
+                      Mirroring automatique sur reseau local
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={syncEnabled}
+                    onClick={() => onToggleSync(!syncEnabled)}
+                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-all duration-300 border ${syncEnabled ? 'bg-white border-white' : 'bg-transparent border-white/20'
+                      }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full transition-all duration-300 ${syncEnabled ? 'translate-x-[1.25rem] bg-black' : 'translate-x-1 bg-gray-600'
+                        }`}
+                    />
+                  </button>
                 </div>
               </div>
 

@@ -8,6 +8,8 @@ export function registerSettingsHandlers(store: Store<SerenityStore>) {
       minimizeOnClose: store.get('minimizeOnClose', false),
       autoHidePasswordEnabled: store.get('autoHidePasswordEnabled', true),
       autoHidePasswordSeconds: store.get('autoHidePasswordSeconds', 5),
+      syncEnabled: store.get('syncEnabled', false),
+      syncSetupDone: store.get('syncSetupDone', false),
     })
   })
 

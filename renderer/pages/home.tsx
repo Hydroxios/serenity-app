@@ -7,6 +7,7 @@ import EntriesList from '../components/EntriesList'
 import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
 import SettingsModal from '../components/SettingsModal'
+import SyncSetupModal from '../components/SyncSetupModal'
 import { useMasterPassword } from '../hooks/useMasterPassword'
 import { useVaultEntries } from '../hooks/useVaultEntries'
 import { useEntryModal } from '../hooks/useEntryModal'
@@ -24,6 +25,12 @@ export default function HomePage() {
   const [minimizeOnClose, setMinimizeOnClose] = useState(false)
   const [autoHidePasswordEnabled, setAutoHidePasswordEnabled] = useState(true)
   const [autoHidePasswordSeconds, setAutoHidePasswordSeconds] = useState(5)
+  const [syncEnabled, setSyncEnabled] = useState(false)
+  const [syncSetupDone, setSyncSetupDone] = useState(true)
+  const [showSyncSetup, setShowSyncSetup] = useState(false)
+  const [showSyncEnable, setShowSyncEnable] = useState(false)
+  const [syncLoading, setSyncLoading] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
 
   const {
     masterPassword,
@@ -152,10 +159,12 @@ export default function HomePage() {
     window.ipc.send('settings-get', null)
     const cleanupSettings = window.ipc.on('settings-current', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
-      const { minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds } = payload as {
+      const { minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds, syncEnabled, syncSetupDone } = payload as {
         minimizeOnClose?: unknown
         autoHidePasswordEnabled?: unknown
         autoHidePasswordSeconds?: unknown
+        syncEnabled?: unknown
+        syncSetupDone?: unknown
       }
       if (typeof minimizeOnClose === 'boolean') {
         setMinimizeOnClose(minimizeOnClose)
@@ -165,6 +174,12 @@ export default function HomePage() {
       }
       if (typeof autoHidePasswordSeconds === 'number') {
         setAutoHidePasswordSeconds(autoHidePasswordSeconds)
+      }
+      if (typeof syncEnabled === 'boolean') {
+        setSyncEnabled(syncEnabled)
+      }
+      if (typeof syncSetupDone === 'boolean') {
+        setSyncSetupDone(syncSetupDone)
       }
     })
     return () => {
@@ -178,6 +193,42 @@ export default function HomePage() {
       setNeedsMasterSetup(false)
     }
   }, [needsMasterSetup, masterVerified])
+
+  useEffect(() => {
+    if (hasMasterSetup && masterVerified && !syncSetupDone) {
+      setShowSyncSetup(true)
+    } else if (!showSyncEnable) {
+      setShowSyncSetup(false)
+    }
+  }, [hasMasterSetup, masterVerified, syncSetupDone, showSyncEnable])
+
+  useEffect(() => {
+    const cleanupEnabled = window.ipc.on('sync-enabled', () => {
+      setSyncLoading(false)
+      setSyncError(null)
+      setSyncEnabled(true)
+      setSyncSetupDone(true)
+      setShowSyncSetup(false)
+      setShowSyncEnable(false)
+    })
+    const cleanupDisabled = window.ipc.on('sync-disabled', () => {
+      setSyncLoading(false)
+      setSyncError(null)
+      setSyncEnabled(false)
+      setSyncSetupDone(true)
+      setShowSyncSetup(false)
+      setShowSyncEnable(false)
+    })
+    const cleanupError = window.ipc.on('sync-error', (message: unknown) => {
+      setSyncLoading(false)
+      setSyncError(typeof message === 'string' ? message : 'Failed to enable sync.')
+    })
+    return () => {
+      cleanupEnabled()
+      cleanupDisabled()
+      cleanupError()
+    }
+  }, [])
 
   useEffect(() => {
     const cleanupClosePrompt = window.ipc.on('close-prompt', () => {
@@ -249,6 +300,34 @@ export default function HomePage() {
   const handleChangeAutoHidePasswordSeconds = (value: number) => {
     setAutoHidePasswordSeconds(value)
     window.ipc.send('settings-set', { key: 'autoHidePasswordSeconds', value })
+  }
+
+  const handleToggleSync = (value: boolean) => {
+    setSyncError(null)
+    if (value) {
+      setShowSyncEnable(true)
+    } else {
+      setSyncLoading(true)
+      window.ipc.send('sync-disable', null)
+    }
+  }
+
+  const handleSyncSetupEnable = (password: string) => {
+    setSyncLoading(true)
+    setSyncError(null)
+    window.ipc.send('sync-setup', { enabled: true, password })
+  }
+
+  const handleSyncSetupSkip = () => {
+    setSyncLoading(true)
+    setSyncError(null)
+    window.ipc.send('sync-setup', { enabled: false })
+  }
+
+  const handleSyncEnable = (password: string) => {
+    setSyncLoading(true)
+    setSyncError(null)
+    window.ipc.send('sync-enable', { password })
   }
 
   return (
@@ -431,10 +510,37 @@ export default function HomePage() {
           minimizeOnClose={minimizeOnClose}
           autoHidePasswordEnabled={autoHidePasswordEnabled}
           autoHidePasswordSeconds={autoHidePasswordSeconds}
+          syncEnabled={syncEnabled}
           onChangeVault={handleChangeVaultLocation}
           onToggleMinimize={handleToggleMinimizeOnClose}
           onToggleAutoHidePassword={handleToggleAutoHidePassword}
           onChangeAutoHidePasswordSeconds={handleChangeAutoHidePasswordSeconds}
+          onToggleSync={handleToggleSync}
+        />
+        <SyncSetupModal
+          open={showSyncSetup}
+          mode="setup"
+          loading={syncLoading}
+          error={syncError}
+          onCancel={() => {
+            setShowSyncSetup(false)
+            setSyncError(null)
+            setSyncLoading(false)
+          }}
+          onConfirm={handleSyncSetupEnable}
+          onSkip={handleSyncSetupSkip}
+        />
+        <SyncSetupModal
+          open={showSyncEnable}
+          mode="enable"
+          loading={syncLoading}
+          error={syncError}
+          onCancel={() => {
+            setShowSyncEnable(false)
+            setSyncError(null)
+            setSyncLoading(false)
+          }}
+          onConfirm={handleSyncEnable}
         />
       </div>
 

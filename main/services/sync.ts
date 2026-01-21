@@ -1,0 +1,509 @@
+import { WebSocket, WebSocketServer } from 'ws'
+import dgram from 'dgram'
+import os from 'os'
+import crypto from 'crypto'
+import { promises as fs } from 'fs'
+import Store from 'electron-store'
+import { BrowserWindow } from 'electron'
+import { getVaultPath, setVaultPath } from './vault'
+import { getMasterPassword } from './session'
+import { listVaultUrls } from './vault'
+import { notifyVaultEntriesUpdated } from './socket'
+import type { SerenityStore } from '../types'
+
+const SYNC_WS_PORT = 54546
+const SYNC_DISCOVERY_PORT = 54547
+const SYNC_DISCOVERY_INTERVAL_MS = 5000
+const DISCOVERY_TYPE = 'serenity-sync'
+
+const MULTICAST_ADDR = '239.255.255.250'
+const BROADCAST_ADDR = '255.255.255.255'
+
+type VaultSnapshot = {
+  hash: string | null
+  updatedAt: number | null
+}
+
+type PeerState = {
+  id: string
+  address: string
+  port: number
+  lastSeen: number
+  socket: WebSocket | null
+}
+
+let store: Store<SerenityStore> | null = null
+let server: WebSocketServer | null = null
+let udpSocket: dgram.Socket | null = null
+let discoveryTimer: NodeJS.Timeout | null = null
+let peers = new Map<string, PeerState>()
+let lastSnapshot: VaultSnapshot = { hash: null, updatedAt: null }
+let deviceId: string | null = null
+let syncRunning = false
+
+const readVaultFile = async () => {
+  const vaultPath = getVaultPath()
+  if (!vaultPath) {
+    return null
+  }
+  try {
+    const data = await fs.readFile(vaultPath)
+    return data
+  } catch {
+    return null
+  }
+}
+
+const hashBuffer = (data: Buffer) => {
+  return crypto.createHash('sha256').update(data).digest('hex')
+}
+
+const refreshSnapshot = async () => {
+  const data = await readVaultFile()
+  if (!data) {
+    lastSnapshot = { hash: null, updatedAt: null }
+    return lastSnapshot
+  }
+  const hash = hashBuffer(data)
+  const storedUpdatedAt = store?.get('syncLastUpdatedAt')
+  const updatedAt =
+    typeof storedUpdatedAt === 'number'
+      ? storedUpdatedAt
+      : (await getVaultMtime()) ?? Date.now()
+  lastSnapshot = { hash, updatedAt }
+  return lastSnapshot
+}
+
+const ensureDeviceId = () => {
+  if (!store) return null
+  const stored = store.get('deviceId')
+  if (stored) {
+    deviceId = stored
+    return stored
+  }
+  const next = crypto.randomUUID()
+  store.set('deviceId', next)
+  deviceId = next
+  return next
+}
+
+const sendMessage = (socket: WebSocket, payload: unknown) => {
+  if (socket.readyState !== WebSocket.OPEN) return
+  socket.send(JSON.stringify(payload))
+}
+
+const getLocalSnapshot = async () => {
+  if (!lastSnapshot.hash) {
+    await refreshSnapshot()
+  }
+  return lastSnapshot
+}
+
+const shouldInitiateConnection = (peerId: string) => {
+  if (!deviceId) return false
+  return deviceId.localeCompare(peerId) > 0
+}
+
+const broadcastDiscovery = () => {
+  if (!udpSocket || !deviceId) return
+  const payload = JSON.stringify({
+    type: DISCOVERY_TYPE,
+    id: deviceId,
+    port: SYNC_WS_PORT,
+    name: os.hostname(),
+    timestamp: Date.now(),
+  })
+  try {
+    udpSocket.send(payload, SYNC_DISCOVERY_PORT, BROADCAST_ADDR)
+  } catch {
+    // Ignore broadcast errors.
+  }
+  try {
+    udpSocket.send(payload, SYNC_DISCOVERY_PORT, MULTICAST_ADDR)
+  } catch {
+    // Ignore multicast errors.
+  }
+}
+
+const upsertPeer = (peerId: string, address: string, port: number) => {
+  const existing = peers.get(peerId)
+  const next: PeerState = existing
+    ? { ...existing, address, port, lastSeen: Date.now() }
+    : { id: peerId, address, port, lastSeen: Date.now(), socket: null }
+  peers.set(peerId, next)
+  return next
+}
+
+const attachSocket = (peerId: string, socket: WebSocket) => {
+  const peer = peers.get(peerId)
+  if (!peer) return
+  if (peer.socket && peer.socket !== socket) {
+    try {
+      peer.socket.close()
+    } catch {
+      // Ignore close errors.
+    }
+  }
+  peer.socket = socket
+}
+
+const sendHello = async (socket: WebSocket) => {
+  const snapshot = await getLocalSnapshot()
+  sendMessage(socket, {
+    type: 'hello',
+    id: deviceId,
+    name: os.hostname(),
+    vaultHash: snapshot.hash,
+    vaultUpdatedAt: snapshot.updatedAt,
+  })
+}
+
+const sendSyncPush = async (socket: WebSocket) => {
+  const data = await readVaultFile()
+  if (!data) return
+  const hash = hashBuffer(data)
+  const storedUpdatedAt = store?.get('syncLastUpdatedAt')
+  const updatedAt =
+    typeof storedUpdatedAt === 'number'
+      ? storedUpdatedAt
+      : (await getVaultMtime()) ?? Date.now()
+  lastSnapshot = { hash, updatedAt }
+  sendMessage(socket, {
+    type: 'sync-push',
+    vaultHash: hash,
+    vaultUpdatedAt: updatedAt,
+    data: data.toString('base64'),
+  })
+}
+
+const handlePeerState = async (socket: WebSocket, peerId: string, peerHash: string | null, peerUpdatedAt: number | null) => {
+  const local = await getLocalSnapshot()
+  if (!peerHash && !local.hash) return
+
+  const localUpdatedAt = local.updatedAt ?? 0
+  const remoteUpdatedAt = peerUpdatedAt ?? 0
+
+  if (local.hash && peerHash && local.hash === peerHash) {
+    return
+  }
+
+  if (localUpdatedAt > remoteUpdatedAt) {
+    await sendSyncPush(socket)
+    return
+  }
+
+  if (remoteUpdatedAt > localUpdatedAt) {
+    sendMessage(socket, { type: 'sync-request' })
+    return
+  }
+
+  if (peerId && deviceId && deviceId.localeCompare(peerId) > 0) {
+    await sendSyncPush(socket)
+  } else {
+    sendMessage(socket, { type: 'sync-request' })
+  }
+}
+
+const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?: unknown; data?: unknown }) => {
+  const vaultPath = getVaultPath()
+  if (!vaultPath) return
+  if (typeof payload.data !== 'string') return
+  const data = Buffer.from(payload.data, 'base64')
+  const hash = hashBuffer(data)
+  if (typeof payload.vaultHash === 'string' && payload.vaultHash !== hash) {
+    return
+  }
+  const incomingUpdatedAt = typeof payload.vaultUpdatedAt === 'number' ? payload.vaultUpdatedAt : Date.now()
+  const localUpdatedAt = lastSnapshot.updatedAt ?? 0
+  if (lastSnapshot.hash === hash || incomingUpdatedAt < localUpdatedAt) {
+    return
+  }
+
+  try {
+    await fs.writeFile(vaultPath, data)
+  } catch {
+    return
+  }
+
+  lastSnapshot = { hash, updatedAt: incomingUpdatedAt }
+  store?.set('syncLastUpdatedAt', incomingUpdatedAt)
+
+  const password = getMasterPassword()
+  if (password) {
+    try {
+      const urls = await listVaultUrls(password)
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send('vault-list-result', urls)
+      }
+      for (const entry of urls) {
+        if (entry && typeof entry.url === 'string') {
+          notifyVaultEntriesUpdated(entry.url)
+        }
+      }
+    } catch {
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send('vault-list-error', 'Failed to refresh entries.')
+      }
+    }
+  } else {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send('vault-remote-updated', null)
+    }
+  }
+}
+
+const getVaultMtime = async () => {
+  const vaultPath = getVaultPath()
+  if (!vaultPath) return null
+  try {
+    const stat = await fs.stat(vaultPath)
+    return stat.mtimeMs
+  } catch {
+    return null
+  }
+}
+
+const handleSocketMessage = async (socket: WebSocket, message: string) => {
+  let payload: any
+  try {
+    payload = JSON.parse(message)
+  } catch {
+    return
+  }
+
+  if (payload?.type === 'hello') {
+    const peerId = typeof payload.id === 'string' ? payload.id : ''
+    if (!peerId || peerId === deviceId) return
+    attachSocket(peerId, socket)
+    sendMessage(socket, {
+      type: 'hello-ack',
+      id: deviceId,
+      name: os.hostname(),
+      vaultHash: lastSnapshot.hash,
+      vaultUpdatedAt: lastSnapshot.updatedAt,
+    })
+    await handlePeerState(socket, peerId, payload.vaultHash ?? null, payload.vaultUpdatedAt ?? null)
+    return
+  }
+
+  if (payload?.type === 'hello-ack') {
+    const peerId = typeof payload.id === 'string' ? payload.id : ''
+    if (!peerId || peerId === deviceId) return
+    attachSocket(peerId, socket)
+    await handlePeerState(socket, peerId, payload.vaultHash ?? null, payload.vaultUpdatedAt ?? null)
+    return
+  }
+
+  if (payload?.type === 'sync-request') {
+    await sendSyncPush(socket)
+    return
+  }
+
+  if (payload?.type === 'sync-push') {
+    await applyRemoteVault(payload)
+  }
+}
+
+const connectToPeer = (peer: PeerState) => {
+  if (!peer || peer.socket) return
+  const url = `ws://${peer.address}:${peer.port}`
+  const socket = new WebSocket(url)
+  peer.socket = socket
+
+  socket.on('open', () => {
+    sendHello(socket)
+  })
+
+  socket.on('message', async (data) => {
+    await handleSocketMessage(socket, data.toString())
+  })
+
+  socket.on('close', () => {
+    if (peer.socket === socket) {
+      peer.socket = null
+    }
+  })
+
+  socket.on('error', () => {
+    try {
+      socket.close()
+    } catch {
+      // Ignore close errors.
+    }
+  })
+}
+
+const startDiscovery = () => {
+  if (udpSocket) return
+  udpSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+
+  udpSocket.on('message', (message, rinfo) => {
+    let payload: any
+    try {
+      payload = JSON.parse(message.toString())
+    } catch {
+      return
+    }
+    if (payload?.type !== DISCOVERY_TYPE) return
+    const peerId = typeof payload.id === 'string' ? payload.id : null
+    const port = typeof payload.port === 'number' ? payload.port : SYNC_WS_PORT
+    if (!peerId || peerId === deviceId) return
+    const peer = upsertPeer(peerId, rinfo.address, port)
+    if (shouldInitiateConnection(peerId)) {
+      connectToPeer(peer)
+    }
+  })
+
+  udpSocket.on('error', () => {
+    // Ignore discovery errors.
+  })
+
+  udpSocket.bind(SYNC_DISCOVERY_PORT, () => {
+    try {
+      udpSocket?.setBroadcast(true)
+    } catch {
+      // Ignore broadcast setup errors.
+    }
+    try {
+      udpSocket?.addMembership(MULTICAST_ADDR)
+    } catch {
+      // Ignore multicast errors.
+    }
+  })
+
+  discoveryTimer = setInterval(broadcastDiscovery, SYNC_DISCOVERY_INTERVAL_MS)
+  broadcastDiscovery()
+}
+
+const stopDiscovery = () => {
+  if (discoveryTimer) {
+    clearInterval(discoveryTimer)
+    discoveryTimer = null
+  }
+  if (udpSocket) {
+    try {
+      udpSocket.close()
+    } catch {
+      // Ignore close errors.
+    }
+    udpSocket = null
+  }
+}
+
+const startServer = () => {
+  if (server) return
+  server = new WebSocketServer({ host: '0.0.0.0', port: SYNC_WS_PORT })
+
+  server.on('connection', (socket) => {
+    socket.on('message', async (data) => {
+      await handleSocketMessage(socket, data.toString())
+    })
+  })
+
+  server.on('error', () => {
+    // Ignore server errors.
+  })
+}
+
+const stopServer = async () => {
+  if (!server) return
+  await new Promise<void>((resolve) => {
+    server?.close(() => resolve())
+  })
+  server = null
+}
+
+const startSync = async () => {
+  if (syncRunning) return
+  syncRunning = true
+  ensureDeviceId()
+  await refreshSnapshot()
+  startServer()
+  startDiscovery()
+}
+
+const stopSync = async () => {
+  if (!syncRunning) return
+  syncRunning = false
+  stopDiscovery()
+  for (const peer of peers.values()) {
+    try {
+      peer.socket?.close()
+    } catch {
+      // Ignore close errors.
+    }
+  }
+  peers.clear()
+  await stopServer()
+}
+
+export const initializeSyncService = async (syncStore: Store<SerenityStore>) => {
+  store = syncStore
+  ensureDeviceId()
+  const vaultPath = store.get('vaultPath')
+  if (typeof vaultPath === 'string' && vaultPath.trim()) {
+    setVaultPath(vaultPath)
+  }
+  const enabled = store.get('syncEnabled', false)
+  if (enabled) {
+    await startSync()
+  }
+}
+
+export const enableSyncWithPassword = async (password: string) => {
+  if (!store) {
+    throw new Error('Sync store not initialized.')
+  }
+  const vaultPath = getVaultPath() ?? store.get('vaultPath')
+  if (!vaultPath || typeof vaultPath !== 'string') {
+    throw new Error('Vault path not set.')
+  }
+  setVaultPath(vaultPath)
+  const { verifyOrInitializeMasterPassword } = await import('./vault')
+  await verifyOrInitializeMasterPassword(password, vaultPath)
+  store.set('syncEnabled', true)
+  await startSync()
+}
+
+export const disableSync = async () => {
+  store?.set('syncEnabled', false)
+  await stopSync()
+}
+
+export const notifySyncVaultUpdated = async () => {
+  if (!syncRunning) return
+  const data = await readVaultFile()
+  if (!data) return
+  const hash = hashBuffer(data)
+  if (hash === lastSnapshot.hash) return
+  const updatedAt = Date.now()
+  lastSnapshot = { hash, updatedAt }
+  store?.set('syncLastUpdatedAt', updatedAt)
+
+  for (const peer of peers.values()) {
+    if (peer.socket && peer.socket.readyState === WebSocket.OPEN) {
+      sendMessage(peer.socket, {
+        type: 'sync-push',
+        vaultHash: hash,
+        vaultUpdatedAt: updatedAt,
+        data: data.toString('base64'),
+      })
+    }
+  }
+}
+
+export const markSyncSetupDone = () => {
+  store?.set('syncSetupDone', true)
+}
+
+export const getSyncStatus = () => {
+  return {
+    enabled: store?.get('syncEnabled', false) ?? false,
+    running: syncRunning,
+    peers: peers.size,
+  }
+}
+
+export const stopSyncService = async () => {
+  await stopSync()
+}
