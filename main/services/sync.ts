@@ -288,23 +288,45 @@ const handlePeerState = async (socket: WebSocket, peerId: string, peerHash: stri
 }
 
 const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?: unknown; data?: unknown; from?: unknown }) => {
+  const isSetupPull = Boolean(pendingAuthPeerId && payload?.from === pendingAuthPeerId)
+  const finalizeSetup = (ok: boolean, error?: string) => {
+    if (!isSetupPull) return
+    pendingAuthPeerId = null
+    if (ok) {
+      markSyncSetupDone()
+    }
+    notifySyncSetupComplete(ok, error)
+  }
+
   const vaultPath = getVaultPath()
-  if (!vaultPath) return
-  if (typeof payload.data !== 'string') return
+  if (!vaultPath) {
+    finalizeSetup(false, 'Vault path not set.')
+    return
+  }
+  if (typeof payload.data !== 'string') {
+    finalizeSetup(false, 'Invalid vault payload.')
+    return
+  }
   const data = Buffer.from(payload.data, 'base64')
   const hash = hashBuffer(data)
   if (typeof payload.vaultHash === 'string' && payload.vaultHash !== hash) {
+    finalizeSetup(false, 'Vault checksum mismatch.')
     return
   }
   const incomingUpdatedAt = typeof payload.vaultUpdatedAt === 'number' ? payload.vaultUpdatedAt : Date.now()
   const localUpdatedAt = lastSnapshot.updatedAt ?? 0
-  if (lastSnapshot.hash === hash || incomingUpdatedAt < localUpdatedAt) {
+  if (lastSnapshot.hash === hash) {
+    finalizeSetup(true)
+    return
+  }
+  if (!isSetupPull && incomingUpdatedAt < localUpdatedAt) {
     return
   }
 
   try {
     await fs.writeFile(vaultPath, data)
   } catch {
+    finalizeSetup(false, 'Failed to write vault.')
     return
   }
 
@@ -334,11 +356,7 @@ const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?:
     }
   }
 
-  if (pendingAuthPeerId && payload?.from === pendingAuthPeerId) {
-    pendingAuthPeerId = null
-    markSyncSetupDone()
-    notifySyncSetupComplete(true)
-  }
+  finalizeSetup(true)
 }
 
 const getVaultMtime = async () => {
