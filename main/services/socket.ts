@@ -1,5 +1,6 @@
 import { WebSocket, WebSocketServer } from 'ws'
 import { getEntriesForUrl, getVaultPath, removePasswordForUrl, savePasswordForUrl, verifyOrInitializeMasterPassword } from './vault'
+import { notifySyncVaultUpdated } from './sync'
 import { VaultUpsertPayload, VaultRemovePayload, VaultListPayload, SocketRequest } from '../types'
 
 const SOCKET_HOST = '127.0.0.1'
@@ -49,6 +50,7 @@ const handleUpsert = async (payload: VaultUpsertPayload) => {
     upsertHandler(url)
   }
   broadcastEvent('vault.entries-updated', { url })
+  await notifySyncVaultUpdated()
   return { saved: true }
 }
 
@@ -69,6 +71,7 @@ const handleRemove = async (payload: VaultRemovePayload) => {
     upsertHandler(url)
   }
   broadcastEvent('vault.entries-updated', { url })
+  await notifySyncVaultUpdated()
   return { removed: true }
 }
 
