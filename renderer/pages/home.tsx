@@ -26,7 +26,7 @@ export default function HomePage() {
   const [autoHidePasswordEnabled, setAutoHidePasswordEnabled] = useState(true)
   const [autoHidePasswordSeconds, setAutoHidePasswordSeconds] = useState(5)
   const [syncEnabled, setSyncEnabled] = useState(false)
-  const [syncSetupDone, setSyncSetupDone] = useState(true)
+  const [syncSetupDone, setSyncSetupDone] = useState(false)
   const [showSyncSetup, setShowSyncSetup] = useState(false)
   const [showSyncEnable, setShowSyncEnable] = useState(false)
   const [syncLoading, setSyncLoading] = useState(false)
@@ -156,7 +156,6 @@ export default function HomePage() {
   }, [])
 
   useEffect(() => {
-    window.ipc.send('settings-get', null)
     const cleanupSettings = window.ipc.on('settings-current', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
       const { minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds, syncEnabled, syncSetupDone } = payload as {
@@ -182,6 +181,7 @@ export default function HomePage() {
         setSyncSetupDone(syncSetupDone)
       }
     })
+    window.ipc.send('settings-get', null)
     return () => {
       cleanupSettings()
     }
