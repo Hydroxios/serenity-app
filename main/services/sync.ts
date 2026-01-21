@@ -31,6 +31,7 @@ type PeerState = {
   port: number
   lastSeen: number
   socket: WebSocket | null
+  name?: string | null
 }
 
 let store: Store<SerenityStore> | null = null
@@ -41,6 +42,10 @@ let peers = new Map<string, PeerState>()
 let lastSnapshot: VaultSnapshot = { hash: null, updatedAt: null }
 let deviceId: string | null = null
 let syncRunning = false
+let lastBroadcastLoggedAt = 0
+let setupPromptSent = false
+let pendingAuthPeerId: string | null = null
+let lastPeerReadyPayload: SyncPeerReadyPayload | null = null
 
 const readVaultFile = async () => {
   const vaultPath = getVaultPath()
@@ -91,6 +96,14 @@ const ensureDeviceId = () => {
 const sendMessage = (socket: WebSocket, payload: unknown) => {
   if (socket.readyState !== WebSocket.OPEN) return
   socket.send(JSON.stringify(payload))
+}
+
+const sendMessageToPeer = (peerId: string, payload: unknown) => {
+  const peer = peers.get(peerId)
+  if (!peer?.socket || peer.socket.readyState !== WebSocket.OPEN) {
+    throw new Error('Peer not connected.')
+  }
+  sendMessage(peer.socket, payload)
 }
 
 const getLocalSnapshot = async () => {
@@ -154,6 +167,11 @@ const broadcastDiscovery = () => {
     timestamp: Date.now(),
   })
   const targets = getBroadcastTargets()
+  const now = Date.now()
+  if (now - lastBroadcastLoggedAt > 30000) {
+    console.log('[Sync] discovery broadcast', { targets })
+    lastBroadcastLoggedAt = now
+  }
   for (const target of targets) {
     try {
       udpSocket.send(payload, SYNC_DISCOVERY_PORT, target)
@@ -172,9 +190,16 @@ const upsertPeer = (peerId: string, address: string, port: number) => {
   const existing = peers.get(peerId)
   const next: PeerState = existing
     ? { ...existing, address, port, lastSeen: Date.now() }
-    : { id: peerId, address, port, lastSeen: Date.now(), socket: null }
+    : { id: peerId, address, port, lastSeen: Date.now(), socket: null, name: null }
   peers.set(peerId, next)
   return next
+}
+
+const updatePeerMeta = (peerId: string, name: unknown) => {
+  const peer = peers.get(peerId)
+  if (!peer) return
+  const normalized = typeof name === 'string' ? name : null
+  peer.name = normalized
 }
 
 const attachSocket = (peerId: string, socket: WebSocket) => {
@@ -213,6 +238,7 @@ const sendSyncPush = async (socket: WebSocket) => {
   lastSnapshot = { hash, updatedAt }
   sendMessage(socket, {
     type: 'sync-push',
+    from: deviceId,
     vaultHash: hash,
     vaultUpdatedAt: updatedAt,
     data: data.toString('base64'),
@@ -220,6 +246,20 @@ const sendSyncPush = async (socket: WebSocket) => {
 }
 
 const handlePeerState = async (socket: WebSocket, peerId: string, peerHash: string | null, peerUpdatedAt: number | null) => {
+  if (store?.get('syncSetupDone', false) === false) {
+    if (!setupPromptSent) {
+      setupPromptSent = true
+      const peer = peers.get(peerId)
+      notifySyncPeerReady({
+        peerId,
+        address: peer?.address ?? null,
+        name: peer?.name ?? null,
+        vaultHash: peerHash,
+        vaultUpdatedAt: peerUpdatedAt,
+      })
+    }
+    return
+  }
   const local = await getLocalSnapshot()
   if (!peerHash && !local.hash) return
 
@@ -247,7 +287,7 @@ const handlePeerState = async (socket: WebSocket, peerId: string, peerHash: stri
   }
 }
 
-const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?: unknown; data?: unknown }) => {
+const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?: unknown; data?: unknown; from?: unknown }) => {
   const vaultPath = getVaultPath()
   if (!vaultPath) return
   if (typeof payload.data !== 'string') return
@@ -293,6 +333,12 @@ const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?:
       window.webContents.send('vault-remote-updated', null)
     }
   }
+
+  if (pendingAuthPeerId && payload?.from === pendingAuthPeerId) {
+    pendingAuthPeerId = null
+    markSyncSetupDone()
+    notifySyncSetupComplete(true)
+  }
 }
 
 const getVaultMtime = async () => {
@@ -317,7 +363,13 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
   if (payload?.type === 'hello') {
     const peerId = typeof payload.id === 'string' ? payload.id : ''
     if (!peerId || peerId === deviceId) return
+    if (!peers.has(peerId)) {
+      const remoteAddress = (socket as any)?._socket?.remoteAddress
+      const address = typeof remoteAddress === 'string' ? remoteAddress : 'unknown'
+      upsertPeer(peerId, address, SYNC_WS_PORT)
+    }
     attachSocket(peerId, socket)
+    updatePeerMeta(peerId, payload.name)
     sendMessage(socket, {
       type: 'hello-ack',
       id: deviceId,
@@ -333,7 +385,36 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
     const peerId = typeof payload.id === 'string' ? payload.id : ''
     if (!peerId || peerId === deviceId) return
     attachSocket(peerId, socket)
+    updatePeerMeta(peerId, payload.name)
     await handlePeerState(socket, peerId, payload.vaultHash ?? null, payload.vaultUpdatedAt ?? null)
+    return
+  }
+
+  if (payload?.type === 'sync-auth-request') {
+    const password = typeof payload.password === 'string' ? payload.password : ''
+    if (!password) {
+      sendMessage(socket, { type: 'sync-auth-failed', error: 'Password required.' })
+      return
+    }
+    const vaultPath = getVaultPath()
+    if (!vaultPath) {
+      sendMessage(socket, { type: 'sync-auth-failed', error: 'Vault path not set.' })
+      return
+    }
+    try {
+      const { verifyOrInitializeMasterPassword } = await import('./vault')
+      await verifyOrInitializeMasterPassword(password, vaultPath)
+      sendMessage(socket, { type: 'sync-auth-ok' })
+      await sendSyncPush(socket)
+    } catch {
+      sendMessage(socket, { type: 'sync-auth-failed', error: 'Invalid master password.' })
+    }
+    return
+  }
+
+  if (payload?.type === 'sync-auth-failed') {
+    pendingAuthPeerId = null
+    notifySyncSetupComplete(false, payload?.error)
     return
   }
 
@@ -343,6 +424,12 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
   }
 
   if (payload?.type === 'sync-push') {
+    if (store?.get('syncSetupDone', false) === false) {
+      if (pendingAuthPeerId && payload?.from === pendingAuthPeerId) {
+        await applyRemoteVault(payload)
+      }
+      return
+    }
     await applyRemoteVault(payload)
   }
 }
@@ -350,10 +437,12 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
 const connectToPeer = (peer: PeerState) => {
   if (!peer || peer.socket) return
   const url = `ws://${peer.address}:${peer.port}`
+  console.log('[Sync] connecting', { peerId: peer.id, url })
   const socket = new WebSocket(url)
   peer.socket = socket
 
   socket.on('open', () => {
+    console.log('[Sync] connected', { peerId: peer.id })
     sendHello(socket)
   })
 
@@ -365,9 +454,11 @@ const connectToPeer = (peer: PeerState) => {
     if (peer.socket === socket) {
       peer.socket = null
     }
+    console.log('[Sync] disconnected', { peerId: peer.id })
   })
 
   socket.on('error', () => {
+    console.error('[Sync] socket error', { peerId: peer.id })
     try {
       socket.close()
     } catch {
@@ -391,6 +482,7 @@ const startDiscovery = () => {
     const peerId = typeof payload.id === 'string' ? payload.id : null
     const port = typeof payload.port === 'number' ? payload.port : SYNC_WS_PORT
     if (!peerId || peerId === deviceId) return
+    console.log('[Sync] discovered peer', { peerId, address: rinfo.address, port })
     const peer = upsertPeer(peerId, rinfo.address, port)
     if (shouldInitiateConnection(peerId)) {
       connectToPeer(peer)
@@ -442,6 +534,7 @@ const startServer = () => {
   })
 
   server.on('connection', (socket) => {
+    console.log('[Sync] inbound connection')
     socket.on('message', async (data) => {
       await handleSocketMessage(socket, data.toString())
     })
@@ -535,8 +628,11 @@ export const disableSync = async () => {
   await stopSync()
 }
 
-export const notifySyncVaultUpdated = async () => {
+export const notifySyncVaultUpdated = async (force?: boolean) => {
   if (!syncRunning) return
+  if (!force && store?.get('syncSetupDone', false) === false) {
+    return
+  }
   const data = await readVaultFile()
   if (!data) return
   const hash = hashBuffer(data)
@@ -549,6 +645,7 @@ export const notifySyncVaultUpdated = async () => {
     if (peer.socket && peer.socket.readyState === WebSocket.OPEN) {
       sendMessage(peer.socket, {
         type: 'sync-push',
+        from: deviceId,
         vaultHash: hash,
         vaultUpdatedAt: updatedAt,
         data: data.toString('base64'),
@@ -561,11 +658,35 @@ export const markSyncSetupDone = () => {
   store?.set('syncSetupDone', true)
 }
 
+export const requestPullFromPeer = (peerId: string, password: string) => {
+  if (!peerId || !password) {
+    throw new Error('Peer and password required.')
+  }
+  pendingAuthPeerId = peerId
+  sendMessageToPeer(peerId, { type: 'sync-auth-request', password })
+}
+
+export const keepLocalAndSync = async () => {
+  const data = await readVaultFile()
+  if (data) {
+    const hash = hashBuffer(data)
+    const updatedAt = Date.now()
+    lastSnapshot = { hash, updatedAt }
+    store?.set('syncLastUpdatedAt', updatedAt)
+  }
+  markSyncSetupDone()
+  setupPromptSent = true
+  await notifySyncVaultUpdated(true)
+  notifySyncSetupComplete(true)
+}
+
 export const getSyncStatus = () => {
+  const setupDone = store?.get('syncSetupDone', false) ?? false
   return {
     enabled: store?.get('syncEnabled', false) ?? false,
     running: syncRunning,
     peers: peers.size,
+    pendingPeer: setupDone ? null : lastPeerReadyPayload,
   }
 }
 
@@ -577,6 +698,29 @@ export const ensureSyncRunning = async () => {
 export const stopSyncService = async () => {
   await stopSync()
 }
+
+type SyncPeerReadyPayload = {
+  peerId: string
+  address: string | null
+  name: string | null
+  vaultHash: string | null
+  vaultUpdatedAt: number | null
+}
+
+const notifySyncPeerReady = (payload: SyncPeerReadyPayload) => {
+  lastPeerReadyPayload = payload
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send('sync-peer-ready', payload)
+  }
+}
+
+const notifySyncSetupComplete = (ok: boolean, error?: unknown) => {
+  const data = { ok, error: typeof error === 'string' ? error : null }
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send('sync-setup-complete', data)
+  }
+}
+
 const notifySyncState = (event: 'sync-started' | 'sync-stopped') => {
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(event, null)

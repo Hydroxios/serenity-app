@@ -8,6 +8,7 @@ import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
 import SettingsModal from '../components/SettingsModal'
 import SyncSetupModal from '../components/SyncSetupModal'
+import SyncSourceModal from '../components/SyncSourceModal'
 import ToastHost from '../components/ToastHost'
 import { useToasts } from '../hooks/useToasts'
 import { useMasterPassword } from '../hooks/useMasterPassword'
@@ -31,6 +32,8 @@ export default function HomePage() {
   const [syncSetupDone, setSyncSetupDone] = useState(false)
   const [showSyncSetup, setShowSyncSetup] = useState(false)
   const [showSyncEnable, setShowSyncEnable] = useState(false)
+  const [showSyncSource, setShowSyncSource] = useState(false)
+  const [syncPeer, setSyncPeer] = useState<{ peerId: string; name?: string | null; address?: string | null } | null>(null)
   const [syncLoading, setSyncLoading] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
   const [hasShownSyncToast, setHasShownSyncToast] = useState(false)
@@ -200,14 +203,14 @@ export default function HomePage() {
   }, [needsMasterSetup, masterVerified])
 
   useEffect(() => {
-    if (hasMasterSetup && masterVerified && !syncSetupDone) {
+    if (hasMasterSetup && masterVerified && !syncSetupDone && !syncEnabled) {
       console.log('[Sync][prompt] showing setup', { hasMasterSetup, masterVerified, syncSetupDone })
       setShowSyncSetup(true)
     } else if (!showSyncEnable) {
       console.log('[Sync][prompt] hiding setup', { hasMasterSetup, masterVerified, syncSetupDone })
       setShowSyncSetup(false)
     }
-  }, [hasMasterSetup, masterVerified, syncSetupDone, showSyncEnable])
+  }, [hasMasterSetup, masterVerified, syncSetupDone, showSyncEnable, syncEnabled])
 
   useEffect(() => {
     console.log('[Sync][init] subscribe')
@@ -221,7 +224,6 @@ export default function HomePage() {
       } else {
         setSyncEnabled(true)
       }
-      setSyncSetupDone(true)
       setShowSyncSetup(false)
       setShowSyncEnable(false)
       if (data?.running === true && !hasShownSyncToast) {
@@ -239,7 +241,6 @@ export default function HomePage() {
       } else {
         setSyncEnabled(false)
       }
-      setSyncSetupDone(true)
       setShowSyncSetup(false)
       setShowSyncEnable(false)
     })
@@ -264,13 +265,51 @@ export default function HomePage() {
     const cleanupStatus = window.ipc.on('sync-status', (payload: unknown) => {
       console.log('[Sync][ipc] status', payload)
       if (!payload || typeof payload !== 'object') return
-      const { enabled, running } = payload as { enabled?: unknown; running?: unknown }
+      const { enabled, running, pendingPeer } = payload as { enabled?: unknown; running?: unknown; pendingPeer?: unknown }
       if (typeof enabled === 'boolean') {
         setSyncEnabled(enabled)
       }
       if (running === true && !hasShownSyncToast) {
         pushToast('Synchronisation LAN activee', 'success')
         setHasShownSyncToast(true)
+      }
+      if (pendingPeer && typeof pendingPeer === 'object' && !syncSetupDone) {
+        const { peerId, name, address } = pendingPeer as { peerId?: unknown; name?: unknown; address?: unknown }
+        if (typeof peerId === 'string' && peerId.trim()) {
+          setSyncPeer({
+            peerId: peerId.trim(),
+            name: typeof name === 'string' ? name : null,
+            address: typeof address === 'string' ? address : null,
+          })
+          setShowSyncSource(true)
+        }
+      }
+    })
+    const cleanupPeerReady = window.ipc.on('sync-peer-ready', (payload: unknown) => {
+      console.log('[Sync][ipc] peer-ready', payload)
+      if (!payload || typeof payload !== 'object') return
+      const { peerId, name, address } = payload as { peerId?: unknown; name?: unknown; address?: unknown }
+      if (typeof peerId !== 'string' || !peerId.trim()) return
+      if (!syncSetupDone) {
+        setSyncPeer({
+          peerId: peerId.trim(),
+          name: typeof name === 'string' ? name : null,
+          address: typeof address === 'string' ? address : null,
+        })
+        setShowSyncSource(true)
+      }
+    })
+    const cleanupSetupComplete = window.ipc.on('sync-setup-complete', (payload: unknown) => {
+      console.log('[Sync][ipc] setup-complete', payload)
+      const data = payload as { ok?: unknown; error?: unknown }
+      if (data?.ok === true) {
+        setSyncLoading(false)
+        setSyncError(null)
+        setSyncSetupDone(true)
+        setShowSyncSource(false)
+      } else {
+        setSyncLoading(false)
+        setSyncError(typeof data?.error === 'string' ? data.error : 'Failed to sync from source.')
       }
     })
     const globalAny = window as any
@@ -285,8 +324,10 @@ export default function HomePage() {
       cleanupStarted()
       cleanupStopped()
       cleanupStatus()
+      cleanupPeerReady()
+      cleanupSetupComplete()
     }
-  }, [hasShownSyncToast, pushToast])
+  }, [hasShownSyncToast, pushToast, syncSetupDone])
 
   useEffect(() => {
     const cleanupClosePrompt = window.ipc.on('close-prompt', () => {
@@ -386,6 +427,19 @@ export default function HomePage() {
     setSyncLoading(true)
     setSyncError(null)
     window.ipc.send('sync-enable', { password })
+  }
+
+  const handleUseRemoteSource = (password: string) => {
+    if (!syncPeer) return
+    setSyncLoading(true)
+    setSyncError(null)
+    window.ipc.send('sync-use-remote', { peerId: syncPeer.peerId, password })
+  }
+
+  const handleKeepLocalSource = () => {
+    setSyncLoading(true)
+    setSyncError(null)
+    window.ipc.send('sync-keep-local', null)
   }
 
   return (
@@ -599,6 +653,15 @@ export default function HomePage() {
             setSyncLoading(false)
           }}
           onConfirm={handleSyncEnable}
+        />
+        <SyncSourceModal
+          open={showSyncSource}
+          peerName={syncPeer?.name ?? null}
+          peerAddress={syncPeer?.address ?? null}
+          loading={syncLoading}
+          error={syncError}
+          onUseRemote={handleUseRemoteSource}
+          onKeepLocal={handleKeepLocalSource}
         />
         <ToastHost toasts={toasts} onDismiss={removeToast} />
       </div>
