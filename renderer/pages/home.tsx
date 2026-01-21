@@ -8,6 +8,8 @@ import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
 import SettingsModal from '../components/SettingsModal'
 import SyncSetupModal from '../components/SyncSetupModal'
+import ToastHost from '../components/ToastHost'
+import { useToasts } from '../hooks/useToasts'
 import { useMasterPassword } from '../hooks/useMasterPassword'
 import { useVaultEntries } from '../hooks/useVaultEntries'
 import { useEntryModal } from '../hooks/useEntryModal'
@@ -31,6 +33,8 @@ export default function HomePage() {
   const [showSyncEnable, setShowSyncEnable] = useState(false)
   const [syncLoading, setSyncLoading] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [hasShownSyncToast, setHasShownSyncToast] = useState(false)
+  const { toasts, pushToast, removeToast } = useToasts()
 
   const {
     masterPassword,
@@ -165,6 +169,7 @@ export default function HomePage() {
         syncEnabled?: unknown
         syncSetupDone?: unknown
       }
+      console.log('[Sync][settings-current]', payload)
       if (typeof minimizeOnClose === 'boolean') {
         setMinimizeOnClose(minimizeOnClose)
       }
@@ -196,39 +201,92 @@ export default function HomePage() {
 
   useEffect(() => {
     if (hasMasterSetup && masterVerified && !syncSetupDone) {
+      console.log('[Sync][prompt] showing setup', { hasMasterSetup, masterVerified, syncSetupDone })
       setShowSyncSetup(true)
     } else if (!showSyncEnable) {
+      console.log('[Sync][prompt] hiding setup', { hasMasterSetup, masterVerified, syncSetupDone })
       setShowSyncSetup(false)
     }
   }, [hasMasterSetup, masterVerified, syncSetupDone, showSyncEnable])
 
   useEffect(() => {
-    const cleanupEnabled = window.ipc.on('sync-enabled', () => {
+    console.log('[Sync][init] subscribe')
+    const cleanupEnabled = window.ipc.on('sync-enabled', (payload: unknown) => {
+      console.log('[Sync][ipc] enabled')
       setSyncLoading(false)
       setSyncError(null)
-      setSyncEnabled(true)
+      const data = payload as { enabled?: unknown; running?: unknown }
+      if (typeof data?.enabled === 'boolean') {
+        setSyncEnabled(data.enabled)
+      } else {
+        setSyncEnabled(true)
+      }
       setSyncSetupDone(true)
       setShowSyncSetup(false)
       setShowSyncEnable(false)
+      if (data?.running === true && !hasShownSyncToast) {
+        pushToast('Synchronisation LAN activee', 'success')
+        setHasShownSyncToast(true)
+      }
     })
-    const cleanupDisabled = window.ipc.on('sync-disabled', () => {
+    const cleanupDisabled = window.ipc.on('sync-disabled', (payload: unknown) => {
+      console.log('[Sync][ipc] disabled')
       setSyncLoading(false)
       setSyncError(null)
-      setSyncEnabled(false)
+      const data = payload as { enabled?: unknown }
+      if (typeof data?.enabled === 'boolean') {
+        setSyncEnabled(data.enabled)
+      } else {
+        setSyncEnabled(false)
+      }
       setSyncSetupDone(true)
       setShowSyncSetup(false)
       setShowSyncEnable(false)
     })
     const cleanupError = window.ipc.on('sync-error', (message: unknown) => {
+      console.log('[Sync][ipc] error', message)
       setSyncLoading(false)
       setSyncError(typeof message === 'string' ? message : 'Failed to enable sync.')
     })
+    const cleanupStarted = window.ipc.on('sync-started', () => {
+      console.log('[Sync][ipc] started')
+      setSyncEnabled(true)
+      if (!hasShownSyncToast) {
+        pushToast('Synchronisation LAN activee', 'success')
+        setHasShownSyncToast(true)
+      }
+    })
+    const cleanupStopped = window.ipc.on('sync-stopped', () => {
+      console.log('[Sync][ipc] stopped')
+      setSyncEnabled(false)
+      pushToast('Synchronisation LAN desactivee', 'info')
+    })
+    const cleanupStatus = window.ipc.on('sync-status', (payload: unknown) => {
+      console.log('[Sync][ipc] status', payload)
+      if (!payload || typeof payload !== 'object') return
+      const { enabled, running } = payload as { enabled?: unknown; running?: unknown }
+      if (typeof enabled === 'boolean') {
+        setSyncEnabled(enabled)
+      }
+      if (running === true && !hasShownSyncToast) {
+        pushToast('Synchronisation LAN activee', 'success')
+        setHasShownSyncToast(true)
+      }
+    })
+    const globalAny = window as any
+    if (!globalAny.__serenitySyncStatusRequested) {
+      globalAny.__serenitySyncStatusRequested = true
+      window.ipc.send('sync-status', null)
+    }
     return () => {
       cleanupEnabled()
       cleanupDisabled()
       cleanupError()
+      cleanupStarted()
+      cleanupStopped()
+      cleanupStatus()
     }
-  }, [])
+  }, [hasShownSyncToast, pushToast])
 
   useEffect(() => {
     const cleanupClosePrompt = window.ipc.on('close-prompt', () => {
@@ -542,6 +600,7 @@ export default function HomePage() {
           }}
           onConfirm={handleSyncEnable}
         />
+        <ToastHost toasts={toasts} onDismiss={removeToast} />
       </div>
 
     </React.Fragment>

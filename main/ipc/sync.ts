@@ -1,17 +1,18 @@
 import { ipcMain } from 'electron'
 import Store from 'electron-store'
-import { disableSync, enableSyncWithPassword, markSyncSetupDone, getSyncStatus } from '../services/sync'
+import { disableSync, enableSyncWithPassword, markSyncSetupDone, getSyncStatus, ensureSyncRunning } from '../services/sync'
 import type { SerenityStore } from '../types'
 
 export function registerSyncHandlers(store: Store<SerenityStore>) {
   ipcMain.on('sync-setup', async (event, payload: unknown) => {
+    console.log('[Sync] setup', payload)
     const data = payload as { enabled?: unknown; password?: unknown }
     const enabled = Boolean(data?.enabled)
     if (!enabled) {
       store.set('syncEnabled', false)
       markSyncSetupDone()
       await disableSync()
-      event.reply('sync-disabled', { enabled: false })
+      event.reply('sync-disabled', { enabled: false, running: false })
       return
     }
 
@@ -25,7 +26,8 @@ export function registerSyncHandlers(store: Store<SerenityStore>) {
       await enableSyncWithPassword(password)
       store.set('syncEnabled', true)
       markSyncSetupDone()
-      event.reply('sync-enabled', { enabled: true })
+      const status = getSyncStatus()
+      event.reply('sync-enabled', { enabled: true, running: status.running })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to enable sync.'
       event.reply('sync-error', message)
@@ -33,6 +35,7 @@ export function registerSyncHandlers(store: Store<SerenityStore>) {
   })
 
   ipcMain.on('sync-enable', async (event, payload: unknown) => {
+    console.log('[Sync] enable', payload)
     const data = payload as { password?: unknown }
     const password = typeof data?.password === 'string' ? data.password.trim() : ''
     if (!password) {
@@ -43,7 +46,8 @@ export function registerSyncHandlers(store: Store<SerenityStore>) {
       await enableSyncWithPassword(password)
       store.set('syncEnabled', true)
       markSyncSetupDone()
-      event.reply('sync-enabled', { enabled: true })
+      const status = getSyncStatus()
+      event.reply('sync-enabled', { enabled: true, running: status.running })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to enable sync.'
       event.reply('sync-error', message)
@@ -51,12 +55,16 @@ export function registerSyncHandlers(store: Store<SerenityStore>) {
   })
 
   ipcMain.on('sync-disable', async (event) => {
+    console.log('[Sync] disable')
     store.set('syncEnabled', false)
     await disableSync()
-    event.reply('sync-disabled', { enabled: false })
+    event.reply('sync-disabled', { enabled: false, running: false })
   })
 
   ipcMain.on('sync-status', (event) => {
-    event.reply('sync-status', getSyncStatus())
+    console.log('[Sync] status')
+    ensureSyncRunning()
+      .then((status) => event.reply('sync-status', status))
+      .catch(() => event.reply('sync-status', getSyncStatus()))
   })
 }

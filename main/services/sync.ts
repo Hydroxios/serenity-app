@@ -398,7 +398,7 @@ const startDiscovery = () => {
   })
 
   udpSocket.on('error', () => {
-    // Ignore discovery errors.
+    console.error('[Sync] discovery error')
   })
 
   udpSocket.bind(SYNC_DISCOVERY_PORT, () => {
@@ -437,14 +437,18 @@ const startServer = () => {
   if (server) return
   server = new WebSocketServer({ host: '0.0.0.0', port: SYNC_WS_PORT })
 
+  server.on('listening', () => {
+    console.log(`[Sync] ws listening on ${SYNC_WS_PORT}`)
+  })
+
   server.on('connection', (socket) => {
     socket.on('message', async (data) => {
       await handleSocketMessage(socket, data.toString())
     })
   })
 
-  server.on('error', () => {
-    // Ignore server errors.
+  server.on('error', (error) => {
+    console.error('[Sync] ws error', error)
   })
 }
 
@@ -458,15 +462,19 @@ const stopServer = async () => {
 
 const startSync = async () => {
   if (syncRunning) return
+  console.log('[Sync] starting')
   syncRunning = true
   ensureDeviceId()
   await refreshSnapshot()
   startServer()
   startDiscovery()
+  notifySyncState('sync-started')
+  console.log('[Sync] started')
 }
 
 const stopSync = async () => {
   if (!syncRunning) return
+  console.log('[Sync] stopping')
   syncRunning = false
   stopDiscovery()
   for (const peer of Array.from(peers.values())) {
@@ -478,6 +486,16 @@ const stopSync = async () => {
   }
   peers.clear()
   await stopServer()
+  notifySyncState('sync-stopped')
+  console.log('[Sync] stopped')
+}
+
+const startSyncIfEnabled = async () => {
+  if (!store) return
+  const enabled = store.get('syncEnabled', false)
+  if (enabled && !syncRunning) {
+    await startSync()
+  }
 }
 
 export const initializeSyncService = async (syncStore: Store<SerenityStore>) => {
@@ -487,10 +505,12 @@ export const initializeSyncService = async (syncStore: Store<SerenityStore>) => 
   if (typeof vaultPath === 'string' && vaultPath.trim()) {
     setVaultPath(vaultPath)
   }
-  const enabled = store.get('syncEnabled', false)
-  if (enabled) {
-    await startSync()
-  }
+  await refreshSnapshot()
+  console.log('[Sync] init', {
+    enabled: store.get('syncEnabled', false),
+    vaultPath: store.get('vaultPath'),
+  })
+  await startSyncIfEnabled()
 }
 
 export const enableSyncWithPassword = async (password: string) => {
@@ -505,11 +525,13 @@ export const enableSyncWithPassword = async (password: string) => {
   const { verifyOrInitializeMasterPassword } = await import('./vault')
   await verifyOrInitializeMasterPassword(password, vaultPath)
   store.set('syncEnabled', true)
+  console.log('[Sync] enabled by user')
   await startSync()
 }
 
 export const disableSync = async () => {
   store?.set('syncEnabled', false)
+  console.log('[Sync] disabled by user')
   await stopSync()
 }
 
@@ -547,6 +569,16 @@ export const getSyncStatus = () => {
   }
 }
 
+export const ensureSyncRunning = async () => {
+  await startSyncIfEnabled()
+  return getSyncStatus()
+}
+
 export const stopSyncService = async () => {
   await stopSync()
+}
+const notifySyncState = (event: 'sync-started' | 'sync-stopped') => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send(event, null)
+  }
 }

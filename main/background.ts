@@ -6,7 +6,7 @@ import Store from 'electron-store'
 import { createWindow } from './helpers'
 import { listVaultUrls } from './services/vault'
 import { setSocketUpsertHandler, startSocketServer, stopSocketServer } from './services/socket'
-import { initializeSyncService, stopSyncService } from './services/sync'
+import { getSyncStatus, initializeSyncService, stopSyncService } from './services/sync'
 import { getMasterPassword } from './services/session'
 import { registerIpcHandlers } from './ipc'
 import type { SerenityStore } from './types'
@@ -114,6 +114,12 @@ if (isProd) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
     },
+  })
+  mainWindow.webContents.on('did-finish-load', () => {
+    const status = getSyncStatus()
+    if (status.running) {
+      mainWindow?.webContents.send('sync-started', null)
+    }
   })
 
   createTray()

@@ -4,6 +4,7 @@ import type { SerenityStore } from '../types'
 
 export function registerSettingsHandlers(store: Store<SerenityStore>) {
   ipcMain.on('settings-get', (event) => {
+    console.log('[Settings] get')
     event.reply('settings-current', {
       minimizeOnClose: store.get('minimizeOnClose', false),
       autoHidePasswordEnabled: store.get('autoHidePasswordEnabled', true),
