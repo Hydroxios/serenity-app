@@ -172,7 +172,6 @@ export default function HomePage() {
         syncEnabled?: unknown
         syncSetupDone?: unknown
       }
-      console.log('[Sync][settings-current]', payload)
       if (typeof minimizeOnClose === 'boolean') {
         setMinimizeOnClose(minimizeOnClose)
       }
@@ -204,18 +203,14 @@ export default function HomePage() {
 
   useEffect(() => {
     if (hasMasterSetup && masterVerified && !syncSetupDone && !syncEnabled) {
-      console.log('[Sync][prompt] showing setup', { hasMasterSetup, masterVerified, syncSetupDone })
       setShowSyncSetup(true)
     } else if (!showSyncEnable) {
-      console.log('[Sync][prompt] hiding setup', { hasMasterSetup, masterVerified, syncSetupDone })
       setShowSyncSetup(false)
     }
   }, [hasMasterSetup, masterVerified, syncSetupDone, showSyncEnable, syncEnabled])
 
   useEffect(() => {
-    console.log('[Sync][init] subscribe')
     const cleanupEnabled = window.ipc.on('sync-enabled', (payload: unknown) => {
-      console.log('[Sync][ipc] enabled')
       setSyncLoading(false)
       setSyncError(null)
       const data = payload as { enabled?: unknown; running?: unknown }
@@ -232,7 +227,6 @@ export default function HomePage() {
       }
     })
     const cleanupDisabled = window.ipc.on('sync-disabled', (payload: unknown) => {
-      console.log('[Sync][ipc] disabled')
       setSyncLoading(false)
       setSyncError(null)
       const data = payload as { enabled?: unknown }
@@ -245,12 +239,10 @@ export default function HomePage() {
       setShowSyncEnable(false)
     })
     const cleanupError = window.ipc.on('sync-error', (message: unknown) => {
-      console.log('[Sync][ipc] error', message)
       setSyncLoading(false)
       setSyncError(typeof message === 'string' ? message : 'Failed to enable sync.')
     })
     const cleanupStarted = window.ipc.on('sync-started', () => {
-      console.log('[Sync][ipc] started')
       setSyncEnabled(true)
       if (!hasShownSyncToast) {
         pushToast('Synchronisation LAN activee', 'success')
@@ -258,12 +250,10 @@ export default function HomePage() {
       }
     })
     const cleanupStopped = window.ipc.on('sync-stopped', () => {
-      console.log('[Sync][ipc] stopped')
       setSyncEnabled(false)
       pushToast('Synchronisation LAN desactivee', 'info')
     })
     const cleanupStatus = window.ipc.on('sync-status', (payload: unknown) => {
-      console.log('[Sync][ipc] status', payload)
       if (!payload || typeof payload !== 'object') return
       const { enabled, running, pendingPeer } = payload as { enabled?: unknown; running?: unknown; pendingPeer?: unknown }
       if (typeof enabled === 'boolean') {
@@ -286,7 +276,6 @@ export default function HomePage() {
       }
     })
     const cleanupPeerReady = window.ipc.on('sync-peer-ready', (payload: unknown) => {
-      console.log('[Sync][ipc] peer-ready', payload)
       if (!payload || typeof payload !== 'object') return
       const { peerId, name, address } = payload as { peerId?: unknown; name?: unknown; address?: unknown }
       if (typeof peerId !== 'string' || !peerId.trim()) return
@@ -300,7 +289,6 @@ export default function HomePage() {
       }
     })
     const cleanupSetupComplete = window.ipc.on('sync-setup-complete', (payload: unknown) => {
-      console.log('[Sync][ipc] setup-complete', payload)
       const data = payload as { ok?: unknown; error?: unknown }
       if (data?.ok === true) {
         setSyncLoading(false)

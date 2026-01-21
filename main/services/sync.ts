@@ -169,7 +169,6 @@ const broadcastDiscovery = () => {
   const targets = getBroadcastTargets()
   const now = Date.now()
   if (now - lastBroadcastLoggedAt > 30000) {
-    console.log('[Sync] discovery broadcast', { targets })
     lastBroadcastLoggedAt = now
   }
   for (const target of targets) {
@@ -460,12 +459,10 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
 const connectToPeer = (peer: PeerState) => {
   if (!peer || peer.socket) return
   const url = `ws://${peer.address}:${peer.port}`
-  console.log('[Sync] connecting', { peerId: peer.id, url })
   const socket = new WebSocket(url)
   peer.socket = socket
 
   socket.on('open', () => {
-    console.log('[Sync] connected', { peerId: peer.id })
     sendHello(socket)
   })
 
@@ -477,11 +474,9 @@ const connectToPeer = (peer: PeerState) => {
     if (peer.socket === socket) {
       peer.socket = null
     }
-    console.log('[Sync] disconnected', { peerId: peer.id })
   })
 
   socket.on('error', () => {
-    console.error('[Sync] socket error', { peerId: peer.id })
     try {
       socket.close()
     } catch {
@@ -505,7 +500,6 @@ const startDiscovery = () => {
     const peerId = typeof payload.id === 'string' ? payload.id : null
     const port = typeof payload.port === 'number' ? payload.port : SYNC_WS_PORT
     if (!peerId || peerId === deviceId) return
-    console.log('[Sync] discovered peer', { peerId, address: rinfo.address, port })
     const peer = upsertPeer(peerId, rinfo.address, port)
     if (shouldInitiateConnection(peerId)) {
       connectToPeer(peer)
@@ -513,7 +507,6 @@ const startDiscovery = () => {
   })
 
   udpSocket.on('error', () => {
-    console.error('[Sync] discovery error')
   })
 
   udpSocket.bind(SYNC_DISCOVERY_PORT, () => {
@@ -553,18 +546,15 @@ const startServer = () => {
   server = new WebSocketServer({ host: '0.0.0.0', port: SYNC_WS_PORT })
 
   server.on('listening', () => {
-    console.log(`[Sync] ws listening on ${SYNC_WS_PORT}`)
   })
 
   server.on('connection', (socket) => {
-    console.log('[Sync] inbound connection')
     socket.on('message', async (data) => {
       await handleSocketMessage(socket, data.toString())
     })
   })
 
   server.on('error', (error) => {
-    console.error('[Sync] ws error', error)
   })
 }
 
@@ -578,19 +568,16 @@ const stopServer = async () => {
 
 const startSync = async () => {
   if (syncRunning) return
-  console.log('[Sync] starting')
   syncRunning = true
   ensureDeviceId()
   await refreshSnapshot()
   startServer()
   startDiscovery()
   notifySyncState('sync-started')
-  console.log('[Sync] started')
 }
 
 const stopSync = async () => {
   if (!syncRunning) return
-  console.log('[Sync] stopping')
   syncRunning = false
   stopDiscovery()
   for (const peer of Array.from(peers.values())) {
@@ -603,7 +590,6 @@ const stopSync = async () => {
   peers.clear()
   await stopServer()
   notifySyncState('sync-stopped')
-  console.log('[Sync] stopped')
 }
 
 const startSyncIfEnabled = async () => {
@@ -622,10 +608,6 @@ export const initializeSyncService = async (syncStore: Store<SerenityStore>) => 
     setVaultPath(vaultPath)
   }
   await refreshSnapshot()
-  console.log('[Sync] init', {
-    enabled: store.get('syncEnabled', false),
-    vaultPath: store.get('vaultPath'),
-  })
   await startSyncIfEnabled()
 }
 
@@ -641,13 +623,11 @@ export const enableSyncWithPassword = async (password: string) => {
   const { verifyOrInitializeMasterPassword } = await import('./vault')
   await verifyOrInitializeMasterPassword(password, vaultPath)
   store.set('syncEnabled', true)
-  console.log('[Sync] enabled by user')
   await startSync()
 }
 
 export const disableSync = async () => {
   store?.set('syncEnabled', false)
-  console.log('[Sync] disabled by user')
   await stopSync()
 }
 

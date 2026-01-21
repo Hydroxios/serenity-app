@@ -131,12 +131,7 @@ export const startSocketServer = () => {
 
   server = new WebSocketServer({ host: SOCKET_HOST, port: SOCKET_PORT })
 
-  server.on('listening', () => {
-    console.log(`[Socket] listening on ws://${SOCKET_HOST}:${SOCKET_PORT}`)
-  })
-
   server.on('connection', (socket) => {
-    console.log('[Socket] client connected')
     socket.on('message', async (data) => {
       let request: SocketRequest
       try {
@@ -147,7 +142,6 @@ export const startSocketServer = () => {
       }
 
       const id = request?.id ?? null
-      console.log('[Socket] request', request?.action ?? 'unknown')
       try {
         const result = await handleRequest(request)
         sendResponse(socket, id, result.ok, result.data, result.error)
@@ -158,9 +152,7 @@ export const startSocketServer = () => {
     })
   })
 
-  server.on('error', (error) => {
-    console.error('[Socket] server error', error)
-  })
+  server.on('error', () => {})
 }
 
 export const stopSocketServer = async () => {

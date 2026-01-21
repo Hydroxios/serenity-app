@@ -5,7 +5,6 @@ import type { SerenityStore } from '../types'
 
 export function registerSyncHandlers(store: Store<SerenityStore>) {
   ipcMain.on('sync-setup', async (event, payload: unknown) => {
-    console.log('[Sync] setup', payload)
     const data = payload as { enabled?: unknown; password?: unknown }
     const enabled = Boolean(data?.enabled)
     if (!enabled) {
@@ -34,7 +33,6 @@ export function registerSyncHandlers(store: Store<SerenityStore>) {
   })
 
   ipcMain.on('sync-enable', async (event, payload: unknown) => {
-    console.log('[Sync] enable', payload)
     const data = payload as { password?: unknown }
     const password = typeof data?.password === 'string' ? data.password.trim() : ''
     if (!password) {
@@ -53,14 +51,12 @@ export function registerSyncHandlers(store: Store<SerenityStore>) {
   })
 
   ipcMain.on('sync-disable', async (event) => {
-    console.log('[Sync] disable')
     store.set('syncEnabled', false)
     await disableSync()
     event.reply('sync-disabled', { enabled: false, running: false })
   })
 
   ipcMain.on('sync-status', (event) => {
-    console.log('[Sync] status')
     ensureSyncRunning()
       .then((status) => event.reply('sync-status', status))
       .catch(() => event.reply('sync-status', getSyncStatus()))
