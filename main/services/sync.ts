@@ -422,6 +422,11 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
     try {
       const { verifyOrInitializeMasterPassword } = await import('./vault')
       await verifyOrInitializeMasterPassword(password, vaultPath)
+      if (store?.get('syncSetupDone', false) === false) {
+        markSyncSetupDone()
+        setupPromptSent = true
+        notifySyncSetupComplete(true)
+      }
       sendMessage(socket, { type: 'sync-auth-ok' })
       await sendSyncPush(socket)
     } catch {
