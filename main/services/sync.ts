@@ -18,6 +18,7 @@ const DISCOVERY_TYPE = 'serenity-sync'
 
 const MULTICAST_ADDR = '239.255.255.250'
 const BROADCAST_ADDR = '255.255.255.255'
+const LOOPBACK_PREFIX = '127.'
 
 type VaultSnapshot = {
   hash: string | null
@@ -104,6 +105,45 @@ const shouldInitiateConnection = (peerId: string) => {
   return deviceId.localeCompare(peerId) > 0
 }
 
+const ipToInt = (ip: string) => {
+  return ip
+    .split('.')
+    .map((part) => parseInt(part, 10))
+    .reduce((acc, part) => (acc << 8) + (part & 0xff), 0) >>> 0
+}
+
+const intToIp = (value: number) => {
+  return [
+    (value >>> 24) & 0xff,
+    (value >>> 16) & 0xff,
+    (value >>> 8) & 0xff,
+    value & 0xff,
+  ].join('.')
+}
+
+const getBroadcastTargets = () => {
+  const targets = new Set<string>()
+  targets.add(BROADCAST_ADDR)
+  const nets = os.networkInterfaces()
+  for (const net of Object.values(nets)) {
+    if (!net) continue
+    for (const iface of net) {
+      if (iface.family !== 'IPv4' || iface.internal) continue
+      if (iface.address.startsWith(LOOPBACK_PREFIX)) continue
+      if (!iface.netmask) continue
+      try {
+        const ipInt = ipToInt(iface.address)
+        const maskInt = ipToInt(iface.netmask)
+        const broadcastInt = (ipInt & maskInt) | (~maskInt >>> 0)
+        targets.add(intToIp(broadcastInt))
+      } catch {
+        // Ignore interface parse errors.
+      }
+    }
+  }
+  return Array.from(targets)
+}
+
 const broadcastDiscovery = () => {
   if (!udpSocket || !deviceId) return
   const payload = JSON.stringify({
@@ -113,10 +153,13 @@ const broadcastDiscovery = () => {
     name: os.hostname(),
     timestamp: Date.now(),
   })
-  try {
-    udpSocket.send(payload, SYNC_DISCOVERY_PORT, BROADCAST_ADDR)
-  } catch {
-    // Ignore broadcast errors.
+  const targets = getBroadcastTargets()
+  for (const target of targets) {
+    try {
+      udpSocket.send(payload, SYNC_DISCOVERY_PORT, target)
+    } catch {
+      // Ignore broadcast errors.
+    }
   }
   try {
     udpSocket.send(payload, SYNC_DISCOVERY_PORT, MULTICAST_ADDR)
@@ -426,7 +469,7 @@ const stopSync = async () => {
   if (!syncRunning) return
   syncRunning = false
   stopDiscovery()
-  for (const peer of peers.values()) {
+  for (const peer of Array.from(peers.values())) {
     try {
       peer.socket?.close()
     } catch {
@@ -480,7 +523,7 @@ export const notifySyncVaultUpdated = async () => {
   lastSnapshot = { hash, updatedAt }
   store?.set('syncLastUpdatedAt', updatedAt)
 
-  for (const peer of peers.values()) {
+  for (const peer of Array.from(peers.values())) {
     if (peer.socket && peer.socket.readyState === WebSocket.OPEN) {
       sendMessage(peer.socket, {
         type: 'sync-push',
