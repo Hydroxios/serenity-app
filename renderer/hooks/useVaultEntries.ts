@@ -20,6 +20,10 @@ export function useVaultEntries(
   const autoHideIntervalRef = useRef<number | null>(null)
   const [autoHideSeconds, setAutoHideSeconds] = useState<number | null>(null)
 
+  const refresh = useCallback(() => {
+    window.ipc.send('vault-list', null)
+  }, [])
+
   useEffect(() => {
     const cleanupList = window.ipc.on('vault-list-result', (payload: unknown) => {
       if (!Array.isArray(payload)) return
@@ -83,10 +87,6 @@ export function useVaultEntries(
       cleanupRemoteUpdate()
     }
   }, [refresh])
-
-  const refresh = useCallback(() => {
-    window.ipc.send('vault-list', null)
-  }, [])
 
   const removeEntry = useCallback((id: string) => {
     window.ipc.send('vault-remove', id)
