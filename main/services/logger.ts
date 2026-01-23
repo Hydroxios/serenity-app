@@ -1,5 +1,1 @@
-const PREFIX = '[Serenity]'
-
-export const log = (message: string, level: 'info' | 'warn' | 'error' = 'info') => {
-    console.log(`${PREFIX} [${level.toUpperCase()}] ${message}`)
-}
+export const log = (_message: string, _level: 'info' | 'warn' | 'error' = 'info', _prefix: string = 'Serenity') => {}

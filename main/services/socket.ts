@@ -1,27 +1,7 @@
 import { WebSocket, WebSocketServer } from 'ws'
 import { getEntriesForUrl, getVaultPath, removePasswordForUrl, savePasswordForUrl, verifyOrInitializeMasterPassword } from './vault'
-
-type SocketRequest = {
-    id?: string
-    action?: string
-    payload?: unknown
-}
-
-type VaultUpsertPayload = {
-  entry?: {
-    url?: string
-    password?: string
-    username?: string
-  }
-}
-
-type VaultRemovePayload = {
-    url?: string
-}
-
-type VaultListPayload = {
-  url?: string
-}
+import { notifySyncVaultUpdated } from './sync'
+import { VaultUpsertPayload, VaultRemovePayload, VaultListPayload, SocketRequest } from '../types'
 
 const SOCKET_HOST = '127.0.0.1'
 const SOCKET_PORT = 54545
@@ -31,14 +11,24 @@ let masterPassword: string | null = null
 let masterExpiresAt: number | null = null
 let upsertHandler: ((url: string) => void) | null = null
 
+const broadcastEvent = (event: string, data?: unknown) => {
+  if (!server) return
+  const payload = JSON.stringify({ event, data })
+  for (const client of server.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(payload)
+    }
+  }
+}
+
 const sendResponse = (socket: WebSocket, id: string | null, ok: boolean, data?: unknown, error?: string) => {
-    const payload = JSON.stringify({
-        id,
-        ok,
-        data,
-        error,
-    })
-    socket.send(payload)
+  const payload = JSON.stringify({
+    id,
+    ok,
+    data,
+    error,
+  })
+  socket.send(payload)
 }
 
 const handleUpsert = async (payload: VaultUpsertPayload) => {
@@ -46,9 +36,9 @@ const handleUpsert = async (payload: VaultUpsertPayload) => {
     throw new Error('Vault locked.')
   }
   const vaultPath = getVaultPath()
-    if (!vaultPath) {
-        throw new Error('Vault path not set.')
-    }
+  if (!vaultPath) {
+    throw new Error('Vault path not set.')
+  }
   const url = payload?.entry?.url?.trim()
   const password = payload?.entry?.password
   const username = payload?.entry?.username
@@ -59,7 +49,9 @@ const handleUpsert = async (payload: VaultUpsertPayload) => {
   if (upsertHandler) {
     upsertHandler(url)
   }
-    return { saved: true }
+  broadcastEvent('vault.entries-updated', { url })
+  await notifySyncVaultUpdated()
+  return { saved: true }
 }
 
 const handleRemove = async (payload: VaultRemovePayload) => {
@@ -67,17 +59,19 @@ const handleRemove = async (payload: VaultRemovePayload) => {
     throw new Error('Vault locked.')
   }
   const vaultPath = getVaultPath()
-    if (!vaultPath) {
-        throw new Error('Vault path not set.')
-    }
-    const url = payload?.url?.trim()
-    if (!url) {
-        throw new Error('Invalid url.')
-    }
+  if (!vaultPath) {
+    throw new Error('Vault path not set.')
+  }
+  const url = payload?.url?.trim()
+  if (!url) {
+    throw new Error('Invalid url.')
+  }
   await removePasswordForUrl(url, masterPassword as string, vaultPath)
   if (upsertHandler) {
     upsertHandler(url)
   }
+  broadcastEvent('vault.entries-updated', { url })
+  await notifySyncVaultUpdated()
   return { removed: true }
 }
 
@@ -134,52 +128,44 @@ const handleRequest = async (request: SocketRequest) => {
 }
 
 export const startSocketServer = () => {
-    if (server) {
+  if (server) {
+    return
+  }
+
+  server = new WebSocketServer({ host: SOCKET_HOST, port: SOCKET_PORT })
+
+  server.on('connection', (socket) => {
+    socket.on('message', async (data) => {
+      let request: SocketRequest
+      try {
+        request = JSON.parse(data.toString())
+      } catch (error) {
+        sendResponse(socket, null, false, undefined, 'Invalid JSON.')
         return
-    }
+      }
 
-    server = new WebSocketServer({ host: SOCKET_HOST, port: SOCKET_PORT })
-
-    server.on('listening', () => {
-        console.log(`[Socket] listening on ws://${SOCKET_HOST}:${SOCKET_PORT}`)
+      const id = request?.id ?? null
+      try {
+        const result = await handleRequest(request)
+        sendResponse(socket, id, result.ok, result.data, result.error)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Socket handler error.'
+        sendResponse(socket, id, false, undefined, message)
+      }
     })
+  })
 
-    server.on('connection', (socket) => {
-        console.log('[Socket] client connected')
-        socket.on('message', async (data) => {
-            let request: SocketRequest
-            try {
-                request = JSON.parse(data.toString())
-            } catch (error) {
-                sendResponse(socket, null, false, undefined, 'Invalid JSON.')
-                return
-            }
-
-            const id = request?.id ?? null
-            console.log('[Socket] request', request?.action ?? 'unknown')
-            try {
-                const result = await handleRequest(request)
-                sendResponse(socket, id, result.ok, result.data, result.error)
-            } catch (error) {
-                const message = error instanceof Error ? error.message : 'Socket handler error.'
-                sendResponse(socket, id, false, undefined, message)
-            }
-        })
-    })
-
-    server.on('error', (error) => {
-        console.error('[Socket] server error', error)
-    })
+  server.on('error', () => {})
 }
 
 export const stopSocketServer = async () => {
-    if (!server) {
-        return
-    }
-    await new Promise<void>((resolve) => {
-        server?.close(() => resolve())
-    })
-    server = null
+  if (!server) {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    server?.close(() => resolve())
+  })
+  server = null
 }
 
 const isMasterValid = () => {
@@ -199,8 +185,18 @@ export const setSocketMasterPassword = (password: string | null, ttlMs?: number 
   } else {
     masterExpiresAt = null
   }
+  if (password) {
+    broadcastEvent('vault.unlocked', { expiresAt: masterExpiresAt })
+  } else {
+    broadcastEvent('vault.locked', null)
+  }
 }
 
 export const setSocketUpsertHandler = (handler: ((url: string) => void) | null) => {
-    upsertHandler = handler
+  upsertHandler = handler
+}
+
+export const notifyVaultEntriesUpdated = (url: string) => {
+  if (!url) return
+  broadcastEvent('vault.entries-updated', { url })
 }

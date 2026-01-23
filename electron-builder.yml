@@ -1,6 +1,6 @@
-appId: com.example.nextron
-productName: My Nextron App
-copyright: Copyright © 2018 Yoshihide Shiono
+appId: fr.hydroxios.serenity
+productName: Serenity
+copyright: Copyright © 2026 Hydroxios
 directories:
   output: dist
   buildResources: resources
@@ -10,3 +10,8 @@ files:
       - package.json
       - app
 publish: null
+win:
+  icon: resources/icon.ico
+extraResources:
+  - from: resources/icon.ico
+    to: icon.ico

@@ -1,47 +1,10 @@
 import crypto from 'crypto'
+import { execFile } from 'child_process'
 import { promises as fs } from 'fs'
 import path from 'path'
+import { promisify } from 'util'
+import { KdfParams, CipherWrap, VaultFile, LegacyVaultFile, LegacyEntry } from '../types'
 
-type KdfParams = {
-  type: 'scrypt'
-  salt_b64: string
-  n: number
-  r: number
-  p: number
-  key_len: number
-}
-
-type CipherWrap = {
-  nonce_b64: string
-  ciphertext_b64: string
-}
-
-type VaultFile = {
-  version: 1
-  kdf: KdfParams
-  master_key_wrap?: CipherWrap
-  recovery_key_wrap?: CipherWrap
-  data?: CipherWrap
-}
-
-type LegacyEntry = {
-  iv: string
-  tag: string
-  ciphertext: string
-}
-
-type LegacyVaultFile = {
-  version: 1
-  kdf: {
-    name?: string
-    salt?: string
-    N?: number
-    r?: number
-    p?: number
-    keyLen?: number
-  }
-  entries?: Record<string, LegacyEntry>
-}
 
 const DEFAULT_KDF: Omit<KdfParams, 'salt_b64'> = {
   type: 'scrypt',
@@ -58,6 +21,44 @@ const DATA_AAD = 'serenity-vault-data-v1'
 const SCRYPT_MAXMEM = 64 * 1024 * 1024
 
 let currentVaultPath: string | null = null
+
+const execFileAsync = promisify(execFile)
+
+const toWindowsPath = (filePath: string) => {
+  const match = filePath.match(/^\/mnt\/([a-zA-Z])\/(.*)$/)
+  if (!match) return null
+  const drive = match[1].toUpperCase()
+  const rest = match[2].replace(/\//g, '\\')
+  return `${drive}:\\${rest}`
+}
+
+const normalizeWindowsPath = (filePath: string) => {
+  const mapped = toWindowsPath(filePath)
+  if (mapped) return mapped
+  if (filePath.includes('/')) {
+    return filePath.replace(/\//g, '\\')
+  }
+  return filePath
+}
+
+const setWindowsHidden = async (filePath: string) => {
+  const normalized = normalizeWindowsPath(filePath)
+  const escapedPath = normalized.replace(/"/g, '""')
+  if (process.platform === 'win32') {
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+    const attribExe = path.join(systemRoot, 'System32', 'attrib.exe')
+    try {
+      await execFileAsync(attribExe, ['+h', normalized])
+      return normalized
+    } catch {
+      // Fall back to cmd below.
+    }
+    await execFileAsync('cmd', ['/c', `attrib +h "${escapedPath}"`])
+    return normalized
+  }
+  await execFileAsync('cmd.exe', ['/c', `attrib +h "${escapedPath}"`])
+  return normalized
+}
 
 const toB64Url = (value: Buffer) => value.toString('base64url')
 
@@ -81,6 +82,30 @@ const writeFileAtomic = async (filePath: string, data: string) => {
   const tempPath = `${filePath}.tmp`
   await fs.writeFile(tempPath, data, 'utf8')
   await fs.rename(tempPath, filePath)
+}
+
+export const hideVaultFile = async (filePath: string) => {
+  try {
+    if (process.platform === 'win32') {
+      return await setWindowsHidden(filePath)
+    }
+    if (process.platform === 'darwin') {
+      await execFileAsync('chflags', ['hidden', filePath])
+      return filePath
+    }
+    if (process.platform === 'linux') {
+      const base = path.basename(filePath)
+      if (base.startsWith('.')) {
+        return filePath
+      }
+      const hiddenPath = path.join(path.dirname(filePath), `.${base}`)
+      await fs.rename(filePath, hiddenPath)
+      return hiddenPath
+    }
+  } catch {
+    // Best effort: if hiding fails, keep the original path.
+  }
+  return filePath
 }
 
 const normalizeKdf = (raw: unknown): KdfParams => {
@@ -366,6 +391,25 @@ export const verifyOrInitializeMasterPassword = async (
   }
 
   return { initialized }
+}
+
+export const changeMasterPassword = async (
+  currentPassword: string,
+  newPassword: string,
+  filePath?: string
+) => {
+  if (!currentPassword || !newPassword) {
+    throw new Error('Current and new passwords are required.')
+  }
+  if (currentPassword === newPassword) {
+    throw new Error('New password must be different.')
+  }
+
+  const { entries, vault } = await getEntries(currentPassword, filePath)
+  const newDerivedKey = deriveKey(newPassword, vault.kdf)
+  const newMasterKey = crypto.randomBytes(32)
+  vault.master_key_wrap = encryptWithKey(newMasterKey, newDerivedKey)
+  await saveEntries(entries, newMasterKey, vault)
 }
 
 const getEntries = async (masterPassword: string, filePath?: string) => {
