@@ -95,23 +95,56 @@ export default function EntriesList({
   onRemove,
 }: EntriesListProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const filteredEntries = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    if (!query) return entries
+    return entries.filter((entry) => entry.url.toLowerCase().includes(query))
+  }, [entries, searchQuery])
   return (
-    <div className="w-full max-w-4xl px-6 flex flex-col max-h-[70vh]">
-      <div className="flex items-center justify-between mb-6 shrink-0">
+    <div className="w-full max-w-4xl px-6 flex flex-col min-h-[70vh] max-h-[70vh]">
+      <div className="flex flex-col gap-4 mb-6 shrink-0 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="text-2xl font-light tracking-[0.2em] text-white">
             VAULT ENTRIES
           </h2>
           <p className="text-[11px] text-gray-500 tracking-[0.2em] uppercase mt-2">
-            {entries.length} stored item{entries.length === 1 ? '' : 's'}
+            {searchQuery.trim()
+              ? `${filteredEntries.length} / ${entries.length} stored item${entries.length === 1 ? '' : 's'}`
+              : `${entries.length} stored item${entries.length === 1 ? '' : 's'}`}
           </p>
         </div>
-        <button
-          onClick={onNew}
-          className="text-[11px] tracking-[0.2em] uppercase text-gray-400 hover:text-white transition-colors"
-        >
-          New Entry
-        </button>
+        <div className="flex items-center gap-3">
+          <div className="relative min-w-0">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600"
+            >
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search URL"
+              className="h-9 w-56 rounded-full border border-white/10 bg-white/5 pl-9 pr-4 text-[11px] tracking-[0.2em] uppercase text-gray-200 placeholder:text-gray-600 focus:outline-none focus:ring-1 focus:ring-white/30"
+            />
+          </div>
+          <button
+            onClick={onNew}
+            className="text-[11px] tracking-[0.2em] uppercase text-gray-400 hover:text-white transition-colors"
+          >
+            New Entry
+          </button>
+        </div>
       </div>
 
       <div className="min-h-0 overflow-y-auto pr-2">
@@ -127,9 +160,15 @@ export default function EntriesList({
               No entries yet. Add your first password.
             </p>
           </div>
+        ) : filteredEntries.length === 0 ? (
+          <div className="border border-white/10 rounded-xl p-8 text-center bg-white/5">
+            <p className="text-sm text-gray-400 tracking-wide">
+              No results for that URL.
+            </p>
+          </div>
         ) : (
-          <div className="space-y-3">
-            {entries.map((entry) => (
+          <div className="space-y-2">
+            {filteredEntries.map((entry) => (
               <div
                 key={entry.id}
                 className="border border-white/10 rounded-lg px-4 py-3 grid grid-cols-[1fr_150px_160px] items-center gap-4 bg-white/5 hover:bg-white/10 transition-colors"
@@ -150,11 +189,10 @@ export default function EntriesList({
                   </div>
                 </div>
                 <div
-                  className={`relative group text-xs font-mono whitespace-nowrap flex items-center justify-center gap-2 ${
-                    visibleId === entry.id && visiblePassword && !entryLoading && !entryError
-                      ? 'text-gray-500 cursor-pointer'
-                      : 'text-gray-500'
-                  }`}
+                  className={`relative group text-xs font-mono whitespace-nowrap flex items-center justify-center gap-2 ${visibleId === entry.id && visiblePassword && !entryLoading && !entryError
+                    ? 'text-gray-500 cursor-pointer'
+                    : 'text-gray-500'
+                    }`}
                   onClick={() => {
                     if (visibleId === entry.id && visiblePassword && !entryLoading && !entryError) {
                       window.ipc.send('clipboard-write', visiblePassword)
@@ -175,9 +213,8 @@ export default function EntriesList({
                   )}
                   {visibleId === entry.id && visiblePassword && !entryLoading && !entryError && (
                     <span
-                      className={`absolute -top-7 left-1/2 -translate-x-1/2 rounded-md border border-white/10 bg-black/80 px-2 py-1 text-[9px] tracking-[0.2em] uppercase text-gray-400 shadow-lg transition-opacity ${
-                        copiedId === entry.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                      }`}
+                      className={`absolute -top-7 left-1/2 -translate-x-1/2 rounded-md border border-white/10 bg-black/80 px-2 py-1 text-[9px] tracking-[0.2em] uppercase text-gray-400 shadow-lg transition-opacity ${copiedId === entry.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
                     >
                       {copiedId === entry.id ? 'Copié' : 'Clique pour copier'}
                     </span>
