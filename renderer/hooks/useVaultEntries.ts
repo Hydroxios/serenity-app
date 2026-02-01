@@ -18,6 +18,7 @@ export function useVaultEntries(
   const [entryLoading, setEntryLoading] = useState(false)
   const autoHideTimerRef = useRef<number | null>(null)
   const autoHideIntervalRef = useRef<number | null>(null)
+  const clearEntriesTimerRef = useRef<number | null>(null)
   const [autoHideSeconds, setAutoHideSeconds] = useState<number | null>(null)
 
   const refresh = useCallback(() => {
@@ -147,15 +148,28 @@ export function useVaultEntries(
   }, [visibleId, visiblePassword, entryLoading, entryError, closeEntry, options.autoHideEnabled, options.autoHideSecondsSetting])
 
   useEffect(() => {
+    if (clearEntriesTimerRef.current) {
+      window.clearTimeout(clearEntriesTimerRef.current)
+      clearEntriesTimerRef.current = null
+    }
     if (masterVerified) {
       refresh()
-    } else {
+      return
+    }
+    setVisibleId(null)
+    setVisiblePassword(null)
+    setEntryError(null)
+    setEntryLoading(false)
+    clearEntriesTimerRef.current = window.setTimeout(() => {
       setEntries([])
       setError(null)
-      setVisibleId(null)
-      setVisiblePassword(null)
-      setEntryError(null)
-      setEntryLoading(false)
+      clearEntriesTimerRef.current = null
+    }, 350)
+    return () => {
+      if (clearEntriesTimerRef.current) {
+        window.clearTimeout(clearEntriesTimerRef.current)
+        clearEntriesTimerRef.current = null
+      }
     }
   }, [masterVerified, refresh])
 
