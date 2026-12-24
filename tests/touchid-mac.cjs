@@ -8,7 +8,7 @@ app.whenReady().then(async () => {
   const touchid = require(path.resolve(process.argv[2]))
   const window = new BrowserWindow({ width: 500, height: 400, backgroundColor: '#101011' })
   await window.loadURL('data:text/html,<body style="background:%23101011">')
-  console.log('available', touchid.available())
+  console.log('available', touchid.available(), 'sizes', touchid.sizes())
   const wait = ms => new Promise(done => setTimeout(done, ms))
   for (let round = 0; round < 3; round++) {
     let code

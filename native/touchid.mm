@@ -26,6 +26,20 @@ static void Place(NSView *parent, double x, double y, double width, double heigh
   currentView.frame = NSMakeRect(x + (width - size.width) / 2, originY, size.width, size.height);
 }
 
+// macOS only draws the symbol at fixed sizes: take the largest one that fits.
+static const NSControlSize kSizes[] = { NSControlSizeLarge, NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini };
+
+API_AVAILABLE(macos(12.0))
+static LAAuthenticationView *FittingView(LAContext *context, double width, double height) {
+  for (NSControlSize size : kSizes) {
+    NSSize measured = [[LAAuthenticationView alloc] initWithContext:[[LAContext alloc] init] controlSize:size].fittingSize;
+    if (measured.width >= 1 && measured.width <= width && measured.height <= height) {
+      return [[LAAuthenticationView alloc] initWithContext:context controlSize:size];
+    }
+  }
+  return [[LAAuthenticationView alloc] initWithContext:context controlSize:NSControlSizeSmall];
+}
+
 static bool ReadRect(napi_env env, napi_value *args, double *rect) {
   for (int i = 0; i < 4; i++) if (napi_get_value_double(env, args[i], &rect[i]) != napi_ok) return false;
   return true;
@@ -82,7 +96,7 @@ static napi_value Start(napi_env env, napi_callback_info info) {
 
     Clear();
     LAContext *context = [[LAContext alloc] init];
-    LAAuthenticationView *view = [[LAAuthenticationView alloc] initWithContext:context controlSize:NSControlSizeLarge];
+    LAAuthenticationView *view = FittingView(context, rect[2], rect[3]);
     view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     currentContext = context;
     currentView = view;
@@ -110,6 +124,21 @@ static napi_value Move(napi_env env, napi_callback_info info) {
   return nullptr;
 }
 
+// Symbol sizes from large to mini, for the tests.
+static napi_value Sizes(napi_env env, napi_callback_info) {
+  napi_value list;
+  napi_create_array(env, &list);
+  if (@available(macOS 12.0, *)) {
+    uint32_t index = 0;
+    for (NSControlSize size : kSizes) {
+      napi_value width;
+      napi_create_double(env, [[LAAuthenticationView alloc] initWithContext:[[LAContext alloc] init] controlSize:size].fittingSize.width, &width);
+      napi_set_element(env, list, index++, width);
+    }
+  }
+  return list;
+}
+
 static napi_value Stop(napi_env, napi_callback_info) {
   Clear();
   return nullptr;
@@ -120,9 +149,10 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "available", nullptr, Available, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "move", nullptr, Move, nullptr, nullptr, nullptr, napi_default, nullptr },
+    { "sizes", nullptr, Sizes, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr },
   };
-  napi_define_properties(env, exports, 4, properties);
+  napi_define_properties(env, exports, 5, properties);
   return exports;
 }
 
