@@ -103,7 +103,7 @@ export default function EntriesList({ section, focus, openPalette, faviconsEnabl
   }
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
         event.preventDefault()
         input.current?.select()
       }

@@ -128,13 +128,14 @@ export default function HomePage() {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'l' && masterVerified) {
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && event.key.toLowerCase() === 'l' && masterVerified) {
         event.preventDefault()
         relock()
         return
       }
       if (showClosePrompt || showSyncSetup || showSyncEnable || showSyncSource) return
-      if (masterVerified && !entryModal.isOpen && event.ctrlKey && event.key.toLowerCase() === 'k') {
+      if (masterVerified && !entryModal.isOpen && mod && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         showPalette(!palette)
         return
@@ -148,7 +149,7 @@ export default function HomePage() {
         else if (showSettings) setSection('vault')
         else closeEntry()
       }
-      if (!masterVerified || entryModal.isOpen || !event.ctrlKey) return
+      if (!masterVerified || entryModal.isOpen || !mod) return
       if (event.key === ',') { event.preventDefault(); navigate('settings') }
       if (event.key.toLowerCase() === 'n') {
         event.preventDefault()

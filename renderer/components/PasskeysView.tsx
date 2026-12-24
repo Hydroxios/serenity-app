@@ -47,7 +47,7 @@ export default function PasskeysView({ entries, faviconsEnabled, openPalette, no
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
         event.preventDefault()
         searchInput.current?.select()
       }

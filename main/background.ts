@@ -39,7 +39,7 @@ const resolveResourcePath = (fileName: string) => {
 }
 
 const getTrayIconPath = () => {
-  const iconName = process.platform === 'darwin' ? 'icon.icns' : 'icon.ico'
+  const iconName = process.platform === 'darwin' ? 'tray.png' : 'icon.ico'
   return resolveResourcePath(iconName)
 }
 
@@ -51,7 +51,8 @@ const createTray = () => {
   tray.setToolTip('Serenity')
 
   tray.on('click', () => {
-    if (!mainWindow) return
+    // macOS already opens the context menu on click.
+    if (!mainWindow || process.platform === 'darwin') return
     if (mainWindow.isVisible()) {
       mainWindow.hide()
     } else {
@@ -204,6 +205,11 @@ app.on('before-quit', () => {
   isQuitting = true
   stopSocketServer()
   stopSyncService()
+})
+
+app.on('activate', () => {
+  mainWindow?.show()
+  mainWindow?.focus()
 })
 
 app.on('window-all-closed', () => {

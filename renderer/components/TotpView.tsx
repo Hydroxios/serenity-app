@@ -151,7 +151,7 @@ export default function TotpView({ entries, faviconsEnabled, openPalette, notify
     })
     const offClip = window.ipc.on('clipboard-result', (msg: unknown) => notify(String(msg)))
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
         event.preventDefault()
         searchInput.current?.select()
       }
