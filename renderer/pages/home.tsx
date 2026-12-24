@@ -21,6 +21,7 @@ import RichVaultView, {
 import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
 import SettingsModal from '../components/SettingsModal'
+import BiometricUnlock from '../components/BiometricUnlock'
 import { SyncPrompt, useSync } from '../components/SyncPanel'
 import ToastHost from '../components/ToastHost'
 import { useToasts } from '../hooks/useToasts'
@@ -611,9 +612,8 @@ export default function HomePage() {
                       onConfirmChange={setMasterConfirm} onSubmit={handleVerifyMaster} />
                     <div className="gate-alt-actions">
                       {!requireMasterConfirm && security?.enrolled && security.available &&
-                        <button type="button" className="gate-hello" onClick={() => window.ipc.send('security-action', { action: 'unlock' })}>
-                          <Icon name="fingerprint" size={15} />{security.method}
-                        </button>}
+                        <BiometricUnlock key={vaultPath} method={security.method} embedded={Boolean(security.embedded)}
+                          paused={showClosePrompt || Boolean(sync?.prompt)} />}
                       {!requireMasterConfirm && hasRecoveryKey &&
                         <button type="button" className="gate-hello" onClick={() => { setShowRecoveryForm(true); setRecoveryError(null) }}>
                           <Icon name="key" size={14} />Clé de récupération

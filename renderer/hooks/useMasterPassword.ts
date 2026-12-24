@@ -20,7 +20,7 @@ export function useMasterPassword() {
         const cleanupInvalid = window.ipc.on('master-password-invalid', (message: unknown) => {
             setMasterLoading(false)
             setMasterVerified(false)
-            setMasterError(typeof message === 'string' && message.includes('Windows Hello') ? message : 'Impossible de déverrouiller le coffre. Vérifiez le mot de passe maître.')
+            setMasterError(typeof message === 'string' && message.includes('indisponible ou annulé') ? message : 'Impossible de déverrouiller le coffre. Vérifiez le mot de passe maître.')
         })
         return () => {
             cleanupVerified()

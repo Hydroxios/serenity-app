@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, safeStorage, systemPreferences } from 'electron'
 import type Store from 'electron-store'
+import { existsSync } from 'fs'
+import { join } from 'path'
 import type { SerenityStore } from '../types'
 import { sessionGeneration, onSessionChange } from '../services/autoLock'
 import { clearFavicons, favicon } from '../services/favicon'
@@ -9,6 +11,30 @@ import { disconnectDevice } from '../services/socket'
 import { getMasterPassword, setMasterPassword } from '../services/session'
 import { auditVault, verifiedKey, getVaultPath, getPasswordForEntry, getTotpConfigForEntry, getAllStandaloneTotpConfigs, getStandaloneTotpById } from '../services/vault'
 import { generateTotp, type TotpCode } from '../services/totp'
+
+type EmbeddedTouchId = {
+  available(): boolean
+  start(handle: Buffer, x: number, y: number, width: number, height: number, done: (code: number) => void): boolean
+  move(x: number, y: number, width: number, height: number): void
+  stop(): void
+}
+
+// Optional: without it, the Touch ID button and the system dialog remain.
+function loadEmbeddedTouchId(): EmbeddedTouchId | undefined {
+  if (process.platform !== 'darwin') return
+  for (const file of [join(process.resourcesPath, 'touchid.node'), join(app.getAppPath(), 'native', 'build', 'touchid.node')]) {
+    if (!existsSync(file)) continue
+    try {
+      // The bundler rewrites require() of a runtime path, not dlopen.
+      const native = { exports: {} as EmbeddedTouchId }
+      process.dlopen(native, file)
+      console.log('Embedded Touch ID loaded')
+      return native.exports
+    } catch (error) {
+      console.error('Embedded Touch ID unavailable:', error)
+    }
+  }
+}
 
 export function registerSecurity(store: Store<SerenityStore>) {
   const board = secureClipboard(clipboard)
@@ -36,6 +62,31 @@ export function registerSecurity(store: Store<SerenityStore>) {
     })
     if (result !== 'verified') throw new Error()
   }
+  const embedded = loadEmbeddedTouchId()
+  let embeddedRun = 0
+  let embeddedWindow: BrowserWindow | undefined
+  const stopEmbedded = () => {
+    embeddedRun++
+    if (!embeddedWindow) return
+    embeddedWindow = undefined
+    embedded?.stop()
+  }
+  // Only called once the system has verified the user.
+  const unlockEnrolled = async (path: string, generation: number) => {
+    const current = () => generation === sessionGeneration() && path === getVaultPath() && !getMasterPassword()
+    const saved = store.get('hello')
+    if (!saved || saved.path !== path) throw new Error()
+    let key: Buffer | undefined = Buffer.from(unseal(saved.key), 'base64')
+    try {
+      await verifiedKey(key, path)
+      if (!current()) return false
+      setMasterPassword(key)
+      key = undefined
+      return true
+    } finally {
+      key?.fill(0)
+    }
+  }
   let audit: AbortController | undefined
   let verifying = false
   let available = false
@@ -46,7 +97,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
     const hello = store.get('hello')
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send('security-state', {
-        method, available, enrolled: !!hello && hello.path === getVaultPath(),
+        method, available, embedded: !!embedded && available, enrolled: !!hello && hello.path === getVaultPath(),
         seconds: clipboardDelay(store.get('clipboardSeconds', 30)),
         devices: unlocked ? devices : [], code: unlocked ? registry.current()?.code : undefined,
       })
@@ -57,6 +108,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
     registry.cancel()
   }
   onSessionChange(() => {
+    stopEmbedded()
     clearFavicons()
     board.clear()
     cancel()
@@ -184,6 +236,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
           const enroll = data.action === 'enroll'
           if (enroll ? !value : !!password) throw new Error()
           verifying = true
+          stopEmbedded()
           let key: Buffer | undefined
           try {
             if (enroll) key = await verifiedKey(value, path)
@@ -192,14 +245,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
             if (!current() || path !== getVaultPath()) return
             if (enroll && key) {
               store.set('hello', { path, key: seal(key.toString('base64')) })
-            } else {
-              const saved = store.get('hello')
-              if (!saved || saved.path !== path) throw new Error()
-              key = Buffer.from(unseal(saved.key), 'base64')
-              await verifiedKey(key, path)
-              if (!current() || path !== getVaultPath()) return
-              setMasterPassword(key)
-              key = undefined
+            } else if (await unlockEnrolled(path, generation)) {
               event.reply('master-password-verified', { initialized: false })
             }
           } finally {
@@ -216,6 +262,35 @@ export function registerSecurity(store: Store<SerenityStore>) {
       if (data.action === 'unlock') event.reply('master-password-invalid', `${method} indisponible ou annulé. Utilisez le mot de passe maître.`)
       else event.reply('security-error', data.action === 'audit' ? 'Audit interrompu. Réessayez en mode local.' : 'Opération annulée ou indisponible. Vérifiez vos paramètres.')
     }
+  })
+  // The lock screen sends where the Touch ID symbol goes while it is visible and focused, null otherwise.
+  ipcMain.on('touchid-embed', (event, value: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const path = getVaultPath()
+    if (!embedded || !window || !value || typeof value !== 'object') return stopEmbedded()
+    const { x, y, width, height } = value as Record<string, unknown>
+    const rect = [x, y, width, height].map(Number)
+    if (rect.some(item => !Number.isFinite(item) || item < 0 || item > 20000)) return stopEmbedded()
+    if (embeddedWindow === window) return embedded.move(rect[0], rect[1], rect[2], rect[3])
+    if (!path || !available || verifying || getMasterPassword() || !window.isFocused() || store.get('hello')?.path !== path) {
+      event.reply('touchid-state', false)
+      return
+    }
+    stopEmbedded()
+    const run = embeddedRun
+    const generation = sessionGeneration()
+    embeddedWindow = window
+    const started = embedded.start(window.getNativeWindowHandle(), rect[0], rect[1], rect[2], rect[3], async code => {
+      if (run !== embeddedRun) return
+      stopEmbedded()
+      try {
+        if (code === 0 && await unlockEnrolled(path, generation)) return event.reply('master-password-verified', { initialized: false })
+      } catch { /* Fall back to the button or the master password. */ }
+      event.reply('touchid-state', false)
+    })
+    if (!started) stopEmbedded()
+    else window.once('closed', stopEmbedded)
+    event.reply('touchid-state', started)
   })
   const copySecret = (text: string) => {
     const seconds = clipboardDelay(store.get('clipboardSeconds', 30))

@@ -20,6 +20,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: bash scripts/build-touchid.sh
+      - run: npx electron tests/touchid-mac.cjs native/build/touchid.node touchid.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: touchid-preview
+          path: touchid.png
+          if-no-files-found: ignore
+          retention-days: 3
       - run: npx nextron build --no-pack
       - run: npx electron-builder --mac dmg --x64 --arm64 --publish never
       - name: Check signature and startup
@@ -27,10 +35,13 @@ jobs:
           app=dist/mac-arm64/Serenity.app
           codesign --verify --deep --strict "$app"
           codesign --verify --deep --strict dist/mac/Serenity.app
-          "$app/Contents/MacOS/Serenity" & pid=$!
+          npx electron tests/touchid-mac.cjs "$app/Contents/Resources/touchid.node"
+          "$app/Contents/MacOS/Serenity" > startup.log 2>&1 & pid=$!
           sleep 10
           kill -0 "$pid"
           kill "$pid"
+          cat startup.log
+          grep -q 'Embedded Touch ID loaded' startup.log
       - uses: actions/upload-artifact@v7
         with:
           name: serenity-macos

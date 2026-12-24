@@ -8,6 +8,7 @@ type State = {
   code?: string
   method: 'Touch ID' | 'Windows Hello'
   available: boolean
+  embedded?: boolean
   enrolled: boolean
 }
 
