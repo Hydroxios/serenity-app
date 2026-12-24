@@ -1,7 +1,18 @@
-import React, { useMemo, useState } from 'react'
+import type { VaultEntry } from '../hooks/useVaultEntries'
+import { matches, type Page } from './CommandPalette'
+import Icon from './Icon'
+import SiteMark from './SiteMark'
+import TotpField from './TotpField'
+import React, { useEffect, useRef, useState } from 'react'
 
 type EntriesListProps = {
-  entries: Array<{ id: string; url: string; username?: string }>
+  onHide: () => void
+  notify: (message: string) => void
+  entries: VaultEntry[]
+  section: Page
+  focus: { id: string }
+  openPalette: () => void
+  faviconsEnabled?: boolean
   error?: string | null
   visibleId?: string | null
   visiblePassword?: string | null
@@ -14,241 +25,232 @@ type EntriesListProps = {
   onRemove?: (id: string) => void
 }
 
-const Favicon = React.memo(function Favicon({ url }: { url: string }) {
-  const [loaded, setLoaded] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const faviconUrl = useMemo(() => {
-    try {
-      const origin = new URL(url).origin
-      return `${origin}/favicon.ico`
-    } catch (error) {
-      return null
+function domain(url: string) {
+  try { return new URL(url).hostname.replace(/^www\./, '') || url }
+  catch { return url }
+}
+
+const MATCH_RULE_LABELS: Record<string, string> = {
+  'base-domain': 'Domaine & sous-domaines',
+  host: 'Hôte exact',
+  exact: 'URL exacte',
+  never: 'Manuel uniquement',
+}
+
+export default function EntriesList({ section, focus, openPalette, faviconsEnabled = true, entries, error, visibleId, visiblePassword, autoHideSeconds,
+  entryError, entryLoading, onNew, onView, onEdit, onRemove, onHide, notify }: EntriesListProps) {
+  const [query, search] = useState('')
+  const [desc, reverse] = useState(false)
+  const [selected, select] = useState(focus.id)
+  const [folder, setFolder] = useState('')
+  const [tag, setTag] = useState('')
+  const [restore, setRestore] = useState<{ action: string; version: string } | null>(null)
+  const trash = section === 'trash'
+  const favorites = section === 'favorites'
+  const scope = entries.filter(item => trash ? !!item.deletedAt : !item.deletedAt && (!favorites || item.favorite))
+  const folders = Array.from(new Set(scope.map(item => item.folder).filter(Boolean) as string[])).sort()
+  const tags = Array.from(new Set(scope.flatMap(item => item.tags ?? []))).sort()
+  const folderFilter = folders.includes(folder) ? folder : ''
+  const tagFilter = tags.includes(tag) ? tag : ''
+  useEffect(() => {
+    search('')
+    setFolder('')
+    setTag('')
+    select(focus.id)
+  }, [focus])
+  useEffect(() => {
+    if (focus.id && selected === focus.id) {
+      document.querySelector('.record[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
     }
-  }, [url])
-
-  if (!faviconUrl) {
-    return (
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="text-gray-500"
-      >
-        <circle cx="12" cy="12" r="10"></circle>
-        <path d="M2 12h20"></path>
-        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-      </svg>
-    )
+  }, [focus, selected, entries])
+  function action(action: string, versionId?: string) {
+    if (!active) return
+    onHide()
+    ask(false)
+    setRestore(null)
+    window.ipc.send('vault-action', { id: active.id, action, versionId })
   }
-
-  return (
-    <>
-      {!loaded && (
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="text-gray-500"
-        >
-          <circle cx="12" cy="12" r="10"></circle>
-          <path d="M2 12h20"></path>
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-        </svg>
-      )}
-      {!failed && (
-        <img
-          src={faviconUrl}
-          alt=""
-          className={`w-4 h-4 ${loaded ? '' : 'hidden'}`}
-          onLoad={() => setLoaded(true)}
-          onError={() => {
-            setFailed(true)
-            setLoaded(false)
-          }}
-        />
-      )}
-    </>
-  )
-})
-
-export default function EntriesList({
-  entries,
-  error,
-  visibleId,
-  visiblePassword,
-  autoHideSeconds,
-  entryError,
-  entryLoading,
-  onNew,
-  onView,
-  onEdit,
-  onRemove,
-}: EntriesListProps) {
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [searchQuery, setSearchQuery] = useState('')
-  const filteredEntries = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase()
-    if (!query) return entries
-    return entries.filter((entry) => entry.url.toLowerCase().includes(query))
-  }, [entries, searchQuery])
-  return (
-    <div className="w-full max-w-4xl px-6 flex flex-col min-h-[70vh] max-h-[70vh]">
-      <div className="flex flex-col gap-4 mb-6 shrink-0 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h2 className="text-2xl font-light tracking-[0.2em] text-white">
-            VAULT ENTRIES
-          </h2>
-          <p className="text-[11px] text-gray-500 tracking-[0.2em] uppercase mt-2">
-            {searchQuery.trim()
-              ? `${filteredEntries.length} / ${entries.length} stored item${entries.length === 1 ? '' : 's'}`
-              : `${entries.length} stored item${entries.length === 1 ? '' : 's'}`}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="relative min-w-0">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600"
-            >
-              <circle cx="11" cy="11" r="8"></circle>
-              <path d="m21 21-4.3-4.3"></path>
-            </svg>
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search URL"
-              className="h-9 w-56 rounded-full border border-white/10 bg-white/5 pl-9 pr-4 text-[11px] tracking-[0.2em] uppercase text-gray-200 placeholder:text-gray-600 focus:outline-none focus:ring-1 focus:ring-white/30"
-            />
-          </div>
-          <button
-            onClick={onNew}
-            className="text-[11px] tracking-[0.2em] uppercase text-gray-400 hover:text-white transition-colors"
-          >
-            New Entry
-          </button>
-        </div>
-      </div>
-
-      <div className="min-h-0 overflow-y-auto pr-2">
-        {error ? (
-          <div className="border border-red-400/30 rounded-xl p-8 text-center bg-red-500/10">
-            <p className="text-sm text-red-200 tracking-wide">
-              {error}
-            </p>
-          </div>
-        ) : entries.length === 0 ? (
-          <div className="border border-white/10 rounded-xl p-8 text-center bg-white/5">
-            <p className="text-sm text-gray-400 tracking-wide">
-              No entries yet. Add your first password.
-            </p>
-          </div>
-        ) : filteredEntries.length === 0 ? (
-          <div className="border border-white/10 rounded-xl p-8 text-center bg-white/5">
-            <p className="text-sm text-gray-400 tracking-wide">
-              No results for that URL.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {filteredEntries.map((entry) => (
-              <div
-                key={entry.id}
-                className="border border-white/10 rounded-lg px-4 py-3 grid grid-cols-[1fr_150px_160px] items-center gap-4 bg-white/5 hover:bg-white/10 transition-colors"
-              >
-                <div className="min-w-0 flex items-center gap-3">
-                  <div className="flex items-center justify-center w-8 h-8 rounded-full bg-white/5 border border-white/10 overflow-hidden shrink-0">
-                    <Favicon url={entry.url} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm text-gray-200 font-mono truncate">
-                      {entry.url}
-                    </div>
-                    {entry.username && (
-                      <div className="text-xs text-gray-500 font-mono truncate">
-                        {entry.username}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div
-                  className={`relative group text-xs font-mono whitespace-nowrap flex items-center justify-center gap-2 ${visibleId === entry.id && visiblePassword && !entryLoading && !entryError
-                    ? 'text-gray-500 cursor-pointer'
-                    : 'text-gray-500'
-                    }`}
-                  onClick={() => {
-                    if (visibleId === entry.id && visiblePassword && !entryLoading && !entryError) {
-                      window.ipc.send('clipboard-write', visiblePassword)
-                      setCopiedId(entry.id)
-                      window.setTimeout(() => setCopiedId((prev) => (prev === entry.id ? null : prev)), 1500)
-                    }
-                  }}
-                >
-                  {visibleId === entry.id ? (
-                    entryLoading ? 'Loading...' : entryError ? `Error: ${entryError}` : visiblePassword || '*****'
-                  ) : (
-                    '*****'
-                  )}
-                  {visibleId === entry.id && visiblePassword && !entryLoading && !entryError && autoHideSeconds && (
-                    <span className="text-[9px] tracking-[0.25em] uppercase text-gray-600">
-                      {autoHideSeconds}s
-                    </span>
-                  )}
-                  {visibleId === entry.id && visiblePassword && !entryLoading && !entryError && (
-                    <span
-                      className={`absolute -top-7 left-1/2 -translate-x-1/2 rounded-md border border-white/10 bg-black/80 px-2 py-1 text-[9px] tracking-[0.2em] uppercase text-gray-400 shadow-lg transition-opacity ${copiedId === entry.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                        }`}
-                    >
-                      {copiedId === entry.id ? 'Copié' : 'Clique pour copier'}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center justify-end gap-3">
-                  <button
-                    onClick={() => onView?.(entry.id)}
-                    className="p-2 text-gray-400 hover:text-white transition-colors"
-                    title="Toggle password"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
-                      <circle cx="12" cy="12" r="3"></circle>
-                    </svg>
-                  </button>
-                  <button
-                    onClick={() => onEdit?.(entry)}
-                    className="text-[11px] tracking-[0.2em] uppercase text-gray-400 hover:text-white transition-colors"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => onRemove?.(entry.id)}
-                    className="text-[11px] tracking-[0.2em] uppercase text-red-300 hover:text-red-200 transition-colors"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+  const [confirm, ask] = useState(false)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [extras, setExtras] = useState<{ notes?: string; fields?: { id: string; label: string; value: string; hidden?: boolean }[] } | null>(null)
+  const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({})
+  const copyTimer = useRef<number | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const rows = scope.filter(item => matches(item, query)
+    && (!folderFilter || item.folder === folderFilter)
+    && (!tagFilter || item.tags?.includes(tagFilter)))
+    .sort((a, b) => domain(a.url).localeCompare(domain(b.url), 'fr') * (desc ? -1 : 1))
+  const active = rows.find(row => row.id === selected) || rows[0]
+  const revealed = active && visibleId === active.id
+  useEffect(() => {
+    ask(false)
+    setRestore(null)
+    setCopiedKey(null)
+    setRevealedFields({})
+    setExtras(null)
+    onHide()
+    if (!trash && active && (active.hasNotes || (active.fieldCount ?? 0) > 0)) {
+      let alive = true
+      window.ipc.entryExtras(active.id).then((res) => { if (alive) setExtras(res) }).catch(() => {})
+      return () => { alive = false }
+    }
+  }, [active?.id, active?.hasNotes, active?.fieldCount, trash, onHide])
+  useEffect(() => () => { if (copyTimer.current) window.clearTimeout(copyTimer.current) }, [])
+  function flashCopied(field: string) {
+    setCopiedKey(field)
+    if (copyTimer.current) window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopiedKey(null), 1400)
+  }
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.key.toLowerCase() === 'f' && !document.querySelector('[role="dialog"]')) {
+        event.preventDefault()
+        input.current?.select()
+      }
+      if (event.key === 'Escape') { ask(false); setRestore(null) }
+    }
+    window.addEventListener('keydown', focusSearch)
+    const off = window.ipc.on('clipboard-result', message => notify(String(message)))
+    return () => { window.removeEventListener('keydown', focusSearch); off() }
+  }, [notify])
+  function copy(text: string, field: string) {
+    window.ipc.send('clipboard-write', text)
+    flashCopied(field)
+    notify('Copié dans le presse-papiers')
+  }
+  return <main className="workspace">
+    <div className="toolbar">
+      <label className="searchbox"><Icon name="search" />
+        <input type="search" ref={input} value={query} onChange={event => search(event.target.value)}
+          aria-label="Rechercher un identifiant" placeholder="Rechercher un site ou un compte" />
+        {!query && <kbd>Ctrl F</kbd>}
+      </label>
+      <button className="secondary palette-toggle" title="Recherche universelle" onClick={openPalette}>Actions <kbd>Ctrl K</kbd></button>
+      <button className="primary" onClick={onNew} title="Nouvel identifiant (Ctrl + N)"><Icon name="plus" />Ajouter</button>
     </div>
-  )
+    {error && <p role="alert" className="notice">{error}</p>}
+    <div className="split">
+      <section className="records">
+        <header><h1>{trash ? 'Corbeille' : favorites ? 'Favoris' : 'Identifiants'} <span>{rows.length}</span></h1>
+          <button className="tool" aria-label="Inverser le tri" title="Inverser le tri" onClick={() => reverse(!desc)}>{desc ? 'Z–A' : 'A–Z'}<Icon name="sort" size={14} /></button>
+        </header>
+        {(folders.length > 0 || tags.length > 0) && <div className="filters">
+          {!!folders.length && <select aria-label="Filtrer par dossier" value={folderFilter} onChange={e => setFolder(e.target.value)}>
+            <option value="">Dossiers</option>{folders.map(name => <option key={name}>{name}</option>)}
+          </select>}
+          {!!tags.length && <select aria-label="Filtrer par tag" value={tagFilter} onChange={e => setTag(e.target.value)}>
+            <option value="">Tags</option>{tags.map(name => <option key={name}>{name}</option>)}
+          </select>}
+        </div>}
+        <div className="record-scroll" onKeyDown={event => {
+          if (!['ArrowDown','ArrowUp'].includes(event.key)) return
+          event.preventDefault()
+          const target = rows[rows.indexOf(active) + (event.key === 'ArrowDown' ? 1 : -1)]
+          if (target) {
+            select(target.id)
+            event.currentTarget.querySelectorAll('button')[rows.indexOf(target)]?.focus()
+          }
+        }}>
+          {rows.map((item, idx) => <button key={item.id} className="record" style={{ animationDelay: `${Math.min(idx, 10) * 18}ms` }} aria-current={active === item} onClick={() => select(item.id)}>
+            <SiteMark url={item.url} enabled={faviconsEnabled} />
+            <span><b>{item.favorite && <span className="fav-mark">★ </span>}{domain(item.url)}</b><small>{item.username || 'Sans nom d’utilisateur'}</small></span>
+          </button>)}
+          {!rows.length && <p className="empty-list">{query ? 'Aucun résultat' : 'Aucun identifiant enregistré'}</p>}
+        </div>
+      </section>
+      {active ? <article className="detail" key={active.id}>
+        <div className="detail-heading">
+          <SiteMark url={active.url} enabled={faviconsEnabled} />
+          <div><small>Identifiant</small><h2>{domain(active.url)}</h2></div>
+          {trash ? <button className="primary" onClick={() => action('restore')}>Restaurer</button> : <>
+            <button className="tool star" aria-pressed={!!active.favorite} onClick={() => action('favorite')}
+              title={active.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}><Icon name="star" size={19} /></button>
+            <button className="secondary" onClick={() => { onHide(); onEdit?.(active) }}><Icon name="edit" size={15} />Modifier</button>
+          </>}
+        </div>
+        {(active.folder || active.tags?.length) ? <div className="chips">
+          {active.folder && <button onClick={() => setFolder(active.folder!)}><Icon name="folder" size={14} />{active.folder}</button>}
+          {active.tags?.map(value => <button key={value} onClick={() => setTag(value)}>#{value}</button>)}
+        </div> : null}
+        {trash && <p className="retention">Suppression définitive le {new Date(active.deletedAt! + 30 * 86400000).toLocaleString('fr-FR')}.</p>}
+        <div className="fields">
+          <div><Icon name="user" /><div><small>Nom d’utilisateur</small><p>{active.username || 'Non renseigné'}</p></div>
+            {active.username && <button className={copiedKey === 'user' ? 'tool copied' : 'tool'} title="Copier le nom d’utilisateur" onClick={() => copy(active.username!, 'user')}><Icon name={copiedKey === 'user' ? 'tick' : 'copy'} /></button>}</div>
+          {!trash && <div><Icon name="key" /><div><small>Mot de passe {revealed && autoHideSeconds ? '· ' + autoHideSeconds + ' s' : ''}</small>
+            <p className={revealed && !entryLoading ? 'secret revealed' : 'secret'}>{revealed ? entryLoading ? 'Chargement…' : entryError || visiblePassword : '••••••••••••'}</p></div>
+            <button className="tool" title={revealed ? 'Masquer' : 'Afficher'} onClick={() => onView?.(active.id)}><Icon name={revealed ? 'hide' : 'eye'} /></button>
+            <button className={copiedKey === 'pass' ? 'tool copied' : 'tool'} title="Copier le mot de passe" onClick={() => { flashCopied('pass'); window.ipc.send('copy-password', active.id) }}><Icon name={copiedKey === 'pass' ? 'tick' : 'copy'} /></button></div>}
+          {!trash && active.hasTotp && <TotpField entryId={active.id} />}
+          <div><Icon name="globe" /><div><small>Site web{active.matchRule && active.matchRule !== 'base-domain' ? ` · ${MATCH_RULE_LABELS[active.matchRule] || active.matchRule}` : ''}</small><p>{active.url}</p></div>
+            <button className={copiedKey === 'url' ? 'tool copied' : 'tool'} title="Copier l’adresse" onClick={() => copy(active.url, 'url')}><Icon name={copiedKey === 'url' ? 'tick' : 'copy'} /></button></div>
+          {!trash && active.urls?.map((extraUrl, idx) => (
+            <div key={`${extraUrl}-${idx}`}>
+              <Icon name="globe" />
+              <div><small>URL associée {idx + 1}</small><p>{extraUrl}</p></div>
+              <button className={copiedKey === `extra-url-${idx}` ? 'tool copied' : 'tool'} title="Copier l’adresse" onClick={() => copy(extraUrl, `extra-url-${idx}`)}>
+                <Icon name={copiedKey === `extra-url-${idx}` ? 'tick' : 'copy'} />
+              </button>
+            </div>
+          ))}
+          {!trash && extras?.notes && (
+            <div className="note-body-row">
+              <Icon name="note" />
+              <div><small>Notes</small><pre className="note-content">{extras.notes}</pre></div>
+              <button className={copiedKey === 'notes' ? 'tool copied' : 'tool'} title="Copier les notes" onClick={() => copy(extras.notes!, 'notes')}><Icon name={copiedKey === 'notes' ? 'tick' : 'copy'} /></button>
+            </div>
+          )}
+          {!trash && extras?.fields?.map((field) => {
+            const shown = !field.hidden || revealedFields[field.id]
+            return (
+              <div key={field.id}>
+                <Icon name={field.hidden ? 'key' : 'note'} />
+                <div>
+                  <small>{field.label}</small>
+                  <p className={field.hidden ? (shown ? 'secret revealed' : 'secret') : ''}>{shown ? field.value : '••••••••••••'}</p>
+                </div>
+                {field.hidden && (
+                  <button className="tool" title={shown ? 'Masquer' : 'Afficher'} onClick={() => setRevealedFields((p) => ({ ...p, [field.id]: !p[field.id] }))}>
+                    <Icon name={shown ? 'hide' : 'eye'} />
+                  </button>
+                )}
+                {field.value && (
+                  <button className={copiedKey === field.id ? 'tool copied' : 'tool'} title="Copier" onClick={() => copy(field.value, field.id)}>
+                    <Icon name={copiedKey === field.id ? 'tick' : 'copy'} />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {!trash && !!active.history?.length && <details className="history">
+          <summary>Historique · {active.history.length}</summary>
+          {active.history.map(version => <div key={version.versionId}>
+            <small>{new Date(version.savedAt).toLocaleString('fr-FR')}</small>
+            <p>{version.username} · {version.url}</p>
+            {restore?.version === version.versionId ?
+              <div className="confirm-row">
+                <span>{restore.action === 'restore-version' ? 'Rétablir le site, le compte et le mot de passe ?' : 'Remplacer uniquement le mot de passe ?'}</span>
+                <button className="secondary" onClick={() => setRestore(null)}>Annuler</button>
+                <button className="primary" onClick={() => action(restore.action, version.versionId)}>Confirmer</button>
+              </div> : <div className="history-actions">
+                <button className="secondary" onClick={() => setRestore({ action: 'restore-password', version: version.versionId })}>Rétablir le mot de passe</button>
+                <button className="secondary" onClick={() => setRestore({ action: 'restore-version', version: version.versionId })}>Rétablir la version</button>
+              </div>}
+          </div>)}
+        </details>}
+        {confirm ? <div className="confirm-row"><span>{trash ? 'Supprimer définitivement cet identifiant et son historique ?' : 'Déplacer dans la corbeille pour 30 jours ?'}</span>
+          <button className="secondary" onClick={() => ask(false)}>Annuler</button>
+          <button className="danger" onClick={() => { ask(false); if (trash) action('purge'); else onRemove?.(active.id) }}>Confirmer</button></div> :
+          <button className="delete-action" onClick={() => ask(true)}><Icon name="trash" size={15} />{trash ? 'Supprimer définitivement' : 'Mettre à la corbeille'}</button>}
+      </article> : <div className="empty">
+        <Icon name={query ? 'search' : 'vault'} size={42} />
+        {query || folderFilter || tagFilter ? <>
+          <h2>Aucun résultat</h2>
+          <button className="secondary" onClick={() => { search(''); setFolder(''); setTag('') }}>Effacer les filtres</button>
+        </> : trash ? <><h2>Corbeille vide</h2><p>Les identifiants supprimés restent ici pendant 30 jours.</p></> :
+          favorites ? <><h2>Aucun favori</h2><p>Utilisez l’étoile d’une fiche pour la retrouver ici.</p></> :
+          <><h2>Votre coffre est prêt</h2><button className="secondary" onClick={onNew}>Ajouter un identifiant</button></>}
+      </div>}
+    </div>
+  </main>
 }

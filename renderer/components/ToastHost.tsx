@@ -51,14 +51,14 @@ function Toast({ toast, onDismiss }: ToastProps) {
 
   return (
     <div
-      className={`relative min-w-[280px] max-w-[380px] rounded-xl border backdrop-blur-xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] overflow-hidden animate-slide-in-right ${style.border} ${style.bg}`}
+      className={`bg-gray-900 relative min-w-[280px] max-w-[380px] rounded-xl border backdrop-blur-xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] overflow-hidden animate-slide-in-right ${style.border} ${style.bg}`}
     >
       <div className="flex items-center gap-4 px-4 py-3.5">
         <div className={style.iconColor}>
           {style.icon}
         </div>
         <div className="flex-1">
-          <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.25em] leading-relaxed font-medium text-gray-200">
+          <p className="text-[13px] leading-relaxed font-medium text-gray-200">
             {toast.message}
           </p>
         </div>
@@ -66,7 +66,7 @@ function Toast({ toast, onDismiss }: ToastProps) {
           type="button"
           className="p-1 -mr-1 text-gray-600 hover:text-white transition-colors"
           onClick={() => onDismiss(toast.id)}
-          aria-label="Close"
+          aria-label="Fermer"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>

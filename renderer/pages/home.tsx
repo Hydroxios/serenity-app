@@ -1,9 +1,23 @@
 import React, { useEffect, useState } from 'react'
+import { useSecurity } from '../components/SecurityPanel'
+import CommandPalette, { pages, type Page } from '../components/CommandPalette'
+import { clearClientFaviconCache } from '../components/SiteMark'
+import Icon from '../components/Icon'
 import Head from 'next/head'
 import WindowControls from '../components/WindowControls'
 import VaultPicker from '../components/VaultPicker'
+import VaultSwitcher, { type VaultProfileItem } from '../components/VaultSwitcher'
 import MasterPrompt from '../components/MasterPrompt'
 import EntriesList from '../components/EntriesList'
+import TotpView, { type StandaloneTotpEntry } from '../components/TotpView'
+import PasskeysView, { type PasskeySummary } from '../components/PasskeysView'
+import RichVaultView, {
+  type AttachmentSummary,
+  type CardSummary,
+  type IdentitySummary,
+  type NoteSummary,
+  type RichSection,
+} from '../components/RichVaultView'
 import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
 import SettingsModal from '../components/SettingsModal'
@@ -16,18 +30,38 @@ import { useVaultEntries } from '../hooks/useVaultEntries'
 import { useEntryModal } from '../hooks/useEntryModal'
 
 export default function HomePage() {
-  const [animate, setAnimate] = useState(false)
+  const security = useSecurity()
+  const [section, setSection] = useState<Page>('vault')
+  const [palette, showPalette] = useState(false)
+  const [focus, setFocus] = useState({ id: '' })
+  const showSettings = section === 'settings' || section === 'devices' || section === 'audit'
   const [interactionState, setInteractionState] = useState<'intro' | 'picker' | 'master'>('intro')
   const [vaultPath, setVaultPath] = useState('')
+  const [vaultProfiles, setVaultProfiles] = useState<VaultProfileItem[]>([])
+  const [activeVaultId, setActiveVaultId] = useState<string | null>(null)
+  const [totpEntries, setTotpEntries] = useState<StandaloneTotpEntry[]>([])
+  const [passkeyEntries, setPasskeyEntries] = useState<PasskeySummary[]>([])
+  const [noteEntries, setNoteEntries] = useState<NoteSummary[]>([])
+  const [cardEntries, setCardEntries] = useState<CardSummary[]>([])
+  const [identityEntries, setIdentityEntries] = useState<IdentitySummary[]>([])
+  const [attachmentEntries, setAttachmentEntries] = useState<AttachmentSummary[]>([])
+  const [hasRecoveryKey, setHasRecoveryKey] = useState(false)
+  const [showRecoveryForm, setShowRecoveryForm] = useState(false)
+  const [recoveryKeyInput, setRecoveryKeyInput] = useState('')
+  const [recoveryNewPassword, setRecoveryNewPassword] = useState('')
+  const [recoveryConfirmPassword, setRecoveryConfirmPassword] = useState('')
+  const [recoveryError, setRecoveryError] = useState<string | null>(null)
+  const [recoveryLoading, setRecoveryLoading] = useState(false)
   const [vaultError, setVaultError] = useState<string | null>(null)
   const [isExiting, setIsExiting] = useState(false)
   const [showClosePrompt, setShowClosePrompt] = useState(false)
   const [hasMasterSetup, setHasMasterSetup] = useState(false)
   const [needsMasterSetup, setNeedsMasterSetup] = useState(false)
-  const [showSettings, setShowSettings] = useState(false)
   const [minimizeOnClose, setMinimizeOnClose] = useState(false)
   const [autoHidePasswordEnabled, setAutoHidePasswordEnabled] = useState(true)
+  const [autoLockMinutes, setAutoLockMinutes] = useState(5)
   const [autoHidePasswordSeconds, setAutoHidePasswordSeconds] = useState(5)
+  const [faviconsEnabled, setFaviconsEnabled] = useState(true)
   const [syncEnabled, setSyncEnabled] = useState(false)
   const [syncSetupDone, setSyncSetupDone] = useState(false)
   const [showSyncSetup, setShowSyncSetup] = useState(false)
@@ -60,6 +94,7 @@ export default function HomePage() {
     error: entriesError,
     removeEntry,
     viewEntry,
+    closeEntry,
     visibleId,
     visiblePassword,
     entryError,
@@ -71,24 +106,89 @@ export default function HomePage() {
   })
 
   const entryModal = useEntryModal()
+  const labels = entries.filter(entry => !entry.deletedAt)
+  const folders = Array.from(new Set(labels.map(item => item.folder).filter(Boolean) as string[])).sort()
+  useEffect(() => {
+    const off = window.ipc.on('vault-add-result', id => {
+      if (typeof id === 'string') { setSection('vault'); setFocus({ id }) }
+    })
+    const done = window.ipc.on('vault-action-result', action => {
+      if (action === 'restore') pushToast('Identifiant restauré')
+      if (action === 'purge') pushToast('Identifiant supprimé définitivement')
+      if (action === 'restore-password' || action === 'restore-version') pushToast('Version restaurée')
+    })
+    const offUpdate = window.ipc.on('updater-state', (payload: unknown) => {
+      const data = payload as { status?: string; latestVersion?: string }
+      if (data?.status === 'available' && data.latestVersion) {
+        pushToast(`Mise à jour Serenity ${data.latestVersion} disponible (Paramètres)`)
+      }
+    })
+    return () => { off(); done(); offUpdate() }
+  }, [pushToast])
 
   useEffect(() => {
-    // Start animation shortly after mount
-    const timer = setTimeout(() => {
-      setAnimate(true)
-    }, 800)
-    return () => clearTimeout(timer)
-  }, [])
+    const key = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.key.toLowerCase() === 'l' && masterVerified) {
+        event.preventDefault()
+        relock()
+        return
+      }
+      if (showClosePrompt || showSyncSetup || showSyncEnable || showSyncSource) return
+      if (masterVerified && !entryModal.isOpen && event.ctrlKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        showPalette(!palette)
+        return
+      }
+      if (palette) {
+        if (event.key === 'Escape') showPalette(false)
+        return
+      }
+      if (event.key === 'Escape') {
+        if (entryModal.isOpen) entryModal.close()
+        else if (showSettings) setSection('vault')
+        else closeEntry()
+      }
+      if (!masterVerified || entryModal.isOpen || !event.ctrlKey) return
+      if (event.key === ',') { event.preventDefault(); navigate('settings') }
+      if (event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        navigate('vault')
+        entryModal.openAdd()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
 
   useEffect(() => {
     window.ipc.send('get-vault-path', null)
+    window.ipc.send('vault-profiles-list', null)
+    const cleanupProfiles = window.ipc.on('vault-profiles', (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      const { profiles, activeId } = payload as { profiles?: unknown; activeId?: unknown }
+      if (Array.isArray(profiles)) {
+        setVaultProfiles(profiles as VaultProfileItem[])
+      }
+      setActiveVaultId(typeof activeId === 'string' ? activeId : null)
+    })
+    const cleanupProfileError = window.ipc.on('vault-profile-error', (message: unknown) => {
+      pushToast(typeof message === 'string' ? message : 'Action sur le coffre impossible.', 'error')
+    })
     const cleanupStored = window.ipc.on('vault-path-loaded', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') {
         return
       }
-      const { path, hasMaster } = payload as { path?: unknown; hasMaster?: unknown }
+      const { path, hasMaster, hasRecovery, profileId } = payload as { path?: unknown; hasMaster?: unknown; hasRecovery?: unknown; profileId?: unknown }
       if (typeof path === 'string' && path.trim()) {
         setVaultPath(path)
+        if (typeof profileId === 'string') setActiveVaultId(profileId)
+        setHasRecoveryKey(Boolean(hasRecovery))
+        setShowRecoveryForm(false)
+        setRecoveryKeyInput('')
+        setRecoveryNewPassword('')
+        setRecoveryConfirmPassword('')
+        setRecoveryError(null)
+        window.ipc.send('security-status', null)
         setVaultError(null)
         setMasterError(null)
         setMasterVerified(false)
@@ -98,6 +198,7 @@ export default function HomePage() {
         setRequireMasterConfirm(!hasMasterFlag)
         setHasMasterSetup(hasMasterFlag)
         setNeedsMasterSetup(!hasMasterFlag)
+        setSection('vault')
         setInteractionState('master')
       }
     })
@@ -116,16 +217,19 @@ export default function HomePage() {
     const cleanup = window.ipc.on('vault-location-selected', (path: unknown) => {
       if (typeof path === 'string') {
         setVaultPath(path)
+        setInteractionState('picker')
         setVaultError(null)
       }
     })
     return () => {
+      cleanupProfiles()
+      cleanupProfileError()
       cleanupStored()
       cleanupMissing()
       cleanupInvalid()
       cleanup()
     }
-  }, [])
+  }, [pushToast])
 
   useEffect(() => {
     const cleanupCreated = window.ipc.on('vault-created', (payload: unknown) => {
@@ -153,33 +257,114 @@ export default function HomePage() {
     }
   }, [])
 
+  useEffect(() => window.ipc.on('vault-locked', () => {
+    entryModal.close()
+    showPalette(false)
+    setFocus({ id: '' })
+    setSection('vault')
+    setShowSyncEnable(false)
+    setShowSyncSetup(false)
+    setShowSyncSource(false)
+  }), [entryModal.close])
+
   useEffect(() => {
-    const cleanupVerified = window.ipc.on('master-password-verified', () => {
-      // Any additional home-specific logic on verification if needed
+    const offList = window.ipc.on('totp-list-result', (payload: unknown) => {
+      if (Array.isArray(payload)) setTotpEntries(payload as StandaloneTotpEntry[])
     })
-    return () => {
-      cleanupVerified()
+    const offPasskeys = window.ipc.on('passkeys-list-result', (payload: unknown) => {
+      if (Array.isArray(payload)) setPasskeyEntries(payload as PasskeySummary[])
+    })
+    const offNotes = window.ipc.on('notes-list-result', (payload: unknown) => {
+      if (Array.isArray(payload)) setNoteEntries(payload as NoteSummary[])
+    })
+    const offCards = window.ipc.on('cards-list-result', (payload: unknown) => {
+      if (Array.isArray(payload)) setCardEntries(payload as CardSummary[])
+    })
+    const offIdentities = window.ipc.on('identities-list-result', (payload: unknown) => {
+      if (Array.isArray(payload)) setIdentityEntries(payload as IdentitySummary[])
+    })
+    const offAttachments = window.ipc.on('attachments-list-result', (payload: unknown) => {
+      if (Array.isArray(payload)) setAttachmentEntries(payload as AttachmentSummary[])
+    })
+    const offRecoveryState = window.ipc.on('recovery-state', (payload: unknown) => {
+      setHasRecoveryKey(Boolean((payload as { hasRecovery?: unknown })?.hasRecovery))
+    })
+    const offRecoveryRes = window.ipc.on('recovery-recover-result', () => {
+      setRecoveryLoading(false)
+      setShowRecoveryForm(false)
+      setRecoveryKeyInput('')
+      setRecoveryNewPassword('')
+      setRecoveryConfirmPassword('')
+      setRecoveryError(null)
+      pushToast('Coffre récupéré — pensez à générer une nouvelle clé de récupération', 'success')
+    })
+    const offRecoveryErr = window.ipc.on('recovery-error', (msg: unknown) => {
+      setRecoveryLoading(false)
+      setRecoveryError(typeof msg === 'string' ? msg : 'Récupération impossible.')
+    })
+    const refreshRich = () => {
+      window.ipc.send('totp-list', null)
+      window.ipc.send('passkeys-list', null)
+      window.ipc.send('notes-list', null)
+      window.ipc.send('cards-list', null)
+      window.ipc.send('identities-list', null)
+      window.ipc.send('attachments-list', null)
     }
-  }, [])
+    const offRemote = window.ipc.on('vault-remote-updated', () => {
+      if (masterVerified) refreshRich()
+    })
+    if (masterVerified) {
+      refreshRich()
+    } else {
+      setTotpEntries([])
+      setPasskeyEntries([])
+      setNoteEntries([])
+      setCardEntries([])
+      setIdentityEntries([])
+      setAttachmentEntries([])
+    }
+    return () => {
+      offList()
+      offPasskeys()
+      offNotes()
+      offCards()
+      offIdentities()
+      offAttachments()
+      offRecoveryState()
+      offRecoveryRes()
+      offRecoveryErr()
+      offRemote()
+    }
+  }, [masterVerified, pushToast])
+
+  useEffect(() => {
+    if (!masterVerified || !faviconsEnabled) clearClientFaviconCache()
+  }, [masterVerified, faviconsEnabled])
 
   useEffect(() => {
     const cleanupSettings = window.ipc.on('settings-current', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
-      const { minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds, syncEnabled, syncSetupDone } = payload as {
+      const { autoLockMinutes, minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds, faviconsEnabled, syncEnabled, syncSetupDone } = payload as {
+        autoLockMinutes?: unknown
         minimizeOnClose?: unknown
         autoHidePasswordEnabled?: unknown
         autoHidePasswordSeconds?: unknown
+        faviconsEnabled?: unknown
         syncEnabled?: unknown
         syncSetupDone?: unknown
       }
       if (typeof minimizeOnClose === 'boolean') {
         setMinimizeOnClose(minimizeOnClose)
       }
+      if (typeof autoLockMinutes === 'number') setAutoLockMinutes(autoLockMinutes)
       if (typeof autoHidePasswordEnabled === 'boolean') {
         setAutoHidePasswordEnabled(autoHidePasswordEnabled)
       }
       if (typeof autoHidePasswordSeconds === 'number') {
         setAutoHidePasswordSeconds(autoHidePasswordSeconds)
+      }
+      if (typeof faviconsEnabled === 'boolean') {
+        setFaviconsEnabled(faviconsEnabled)
       }
       if (typeof syncEnabled === 'boolean') {
         setSyncEnabled(syncEnabled)
@@ -240,7 +425,8 @@ export default function HomePage() {
     })
     const cleanupError = window.ipc.on('sync-error', (message: unknown) => {
       setSyncLoading(false)
-      setSyncError(typeof message === 'string' ? message : 'Failed to enable sync.')
+      setSyncError(typeof message === 'string' ? message : 'Synchronisation impossible.')
+      if (typeof message === 'string' && message.includes('Serenity 1.2')) pushToast(message, 'error')
     })
     const cleanupStarted = window.ipc.on('sync-started', () => {
       setSyncEnabled(true)
@@ -360,17 +546,31 @@ export default function HomePage() {
     window.ipc.send('close-choice', 'quit')
   }
 
-  const handleOpenSettings = () => {
-    window.ipc.send('settings-get', null)
-    setShowSettings(true)
-  }
-
-  const handleCloseSettings = () => {
-    setShowSettings(false)
+  function navigate(next: Page, id = '') {
+    setFocus({ id })
+    closeEntry()
+    if (next !== 'vault') window.ipc.send('settings-get', null)
+    setSection(next)
   }
 
   const handleChangeVaultLocation = () => {
     window.ipc.send('save-vault-dialog', null)
+  }
+
+  const handleSwitchVault = (id: string) => {
+    window.ipc.send('vault-profile-switch', id)
+  }
+
+  const handleAddVault = (mode: 'create' | 'open', name?: string) => {
+    window.ipc.send('vault-profile-add', { mode, name })
+  }
+
+  const handleRenameVault = (id: string, name: string) => {
+    window.ipc.send('vault-profile-rename', { id, name })
+  }
+
+  const handleRemoveVault = (id: string) => {
+    window.ipc.send('vault-profile-remove', id)
   }
 
   const handleToggleMinimizeOnClose = (value: boolean) => {
@@ -387,6 +587,12 @@ export default function HomePage() {
   const handleChangeAutoHidePasswordSeconds = (value: number) => {
     setAutoHidePasswordSeconds(value)
     window.ipc.send('settings-set', { key: 'autoHidePasswordSeconds', value })
+  }
+
+  const handleToggleFavicons = (value: boolean) => {
+    setFaviconsEnabled(value)
+    if (!value) clearClientFaviconCache()
+    window.ipc.send('settings-set', { key: 'faviconsEnabled', value })
   }
 
   const handleToggleSync = (value: boolean) => {
@@ -430,164 +636,204 @@ export default function HomePage() {
     window.ipc.send('sync-keep-local', null)
   }
 
+  const file = vaultPath.split(/[\\/]/).pop() || 'Serenity'
+  const activeProfile = vaultProfiles.find((p) => p.id === activeVaultId)
+  const activeLabel = activeProfile?.name || file
+
   return (
     <React.Fragment>
       <Head>
         <title>Serenity</title>
       </Head>
 
-      {/* Title Bar Area */}
-      <div className="fixed top-0 left-0 w-full h-12 z-[120] flex items-center justify-between px-6 pointer-events-none" style={{ WebkitAppRegion: 'drag' } as any}>
-        <div className="flex-1" />
-        <div className="pointer-events-auto">
-          <WindowControls className="animate-fade-in" />
-        </div>
-      </div>
-
-      {/* Main Title - Animated from center to top-left */}
-      <div
-        className={`fixed z-[90] transition-all cubic-bezier(0.22, 1, 0.36, 1) pointer-events-none ${masterVerified
-          ? 'top-[20px] left-6 translate-x-0 translate-y-0 duration-[1200ms]'
-          : 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 duration-500'
-          }`}
-      >
-        <div
-          className={`flex flex-col items-center transition-all cubic-bezier(0.22, 1, 0.36, 1) ${masterVerified
-            ? 'scale-[0.22] origin-top-left translate-y-0 duration-[1200ms]'
-            : animate ? '-translate-y-20 scale-90 duration-500' : 'translate-y-0 scale-100 duration-500'
-            }`}
-        >
-          <h1 className={`font-thin uppercase select-none text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-400 transition-all duration-500 ${masterVerified
-            ? 'text-5xl tracking-[0.3em] font-light'
-            : 'text-7xl tracking-[0.5em]'
-            }`}>
-            SERENITY
-          </h1>
-          <div
-            className={`h-[1px] bg-gradient-to-r from-transparent via-white/50 to-transparent w-32 mt-6 transition-all duration-1000 ${masterVerified ? 'opacity-0 scale-x-0' : animate ? 'opacity-100 scale-x-100 delay-500' : 'opacity-0 scale-x-0'
-              }`}
+      <header className="titlebar">
+        <img src="/images/serenity.svg" alt="" /><strong>SERENITY</strong>
+        <div className="window-caption">{masterVerified ? activeLabel : 'Coffre sécurisé'}</div>
+        <WindowControls className="window-buttons" />
+      </header>
+      <div className="desktop">
+        {masterVerified && <aside className="rail">
+          <VaultSwitcher
+            profiles={vaultProfiles}
+            activeId={activeVaultId}
+            fallbackLabel={activeLabel}
+            fallbackPath={vaultPath}
+            onSwitch={handleSwitchVault}
+            onAdd={handleAddVault}
           />
-        </div>
-      </div>
-
-      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center relative overflow-hidden selection:bg-white selection:text-black">
-        <div className={`absolute inset-0 transition-opacity duration-1000 ${masterVerified ? 'opacity-20' : 'opacity-100'}`}>
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-gray-900/40 via-black to-black opacity-50" />
-        </div>
-
-        <div className={`z-10 flex flex-col items-center w-full max-w-2xl px-4 transition-opacity duration-700 ${masterVerified ? 'opacity-0 pointer-events-none' : 'opacity-100'} ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}>
-          <div
-            className={`absolute bottom-1/4 w-full flex justify-center transition-all duration-1000 delay-[600ms] ${animate ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8 pointer-events-none'
-              }`}
-          >
-            {interactionState === 'intro' ? (
-              <div
-                onClick={() => setInteractionState('picker')}
-                className="group relative px-10 py-3 bg-transparent overflow-hidden border border-white/20 rounded-full transition-all duration-300 hover:border-white/50 hover:bg-white/5 cursor-pointer"
-              >
-                <span className="relative text-xs font-medium tracking-[0.3em] uppercase text-gray-300 group-hover:text-white transition-colors">
-                  Continuer
-                </span>
-              </div>
-            ) : interactionState === 'picker' ? (
-              <VaultPicker
-                vaultPath={vaultPath}
-                vaultError={vaultError}
-                isExiting={isExiting}
-                onBrowse={handleSelectVault}
-                onContinue={handleCreateVault}
-              />
-            ) : (
-              <MasterPrompt
-                masterPassword={masterPassword}
-                masterConfirm={masterConfirm}
-                masterError={masterError}
-                masterVerified={masterVerified}
-                masterLoading={masterLoading}
-                requireConfirm={requireMasterConfirm}
-                onPasswordChange={setMasterPassword}
-                onConfirmChange={setMasterConfirm}
-                onSubmit={handleVerifyMaster}
-              />
-            )}
+          <nav aria-label="Navigation principale">
+            {pages.map(([id, icon, label]) => (
+              <button key={id} onClick={() => navigate(id)} aria-current={section === id ? 'page' : undefined} title={label}>
+                <Icon name={icon} /><span>{label}</span>
+                {id === 'vault' && <em>{labels.length}</em>}
+                {id === 'totp' && <em>{totpEntries.length}</em>}
+                {id === 'passkeys' && <em>{passkeyEntries.length}</em>}
+                {id === 'notes' && <em>{noteEntries.length}</em>}
+                {id === 'cards' && <em>{cardEntries.length}</em>}
+                {id === 'identities' && <em>{identityEntries.length}</em>}
+                {id === 'attachments' && <em>{attachmentEntries.length}</em>}
+                {id === 'favorites' && <em>{labels.filter(item => item.favorite).length}</em>}
+                {id === 'trash' && <em>{entries.length - labels.length}</em>}
+              </button>
+            ))}
+          </nav>
+          <div className="rail-end">
+            <button onClick={() => navigate('settings')} title="Synchronisation">
+              <Icon name="sync" />
+              <span>{syncEnabled ? 'Sync activée' : 'Coffre local'}</span>
+              {syncEnabled && <span className="sync-dot" aria-hidden="true" />}
+            </button>
+            <button onClick={relock} title="Verrouiller (Ctrl + L)"><Icon name="lock" /><span>Verrouiller</span><kbd>Ctrl L</kbd></button>
           </div>
-        </div>
-
-        <div
-          className={`absolute inset-0 flex items-center justify-center transition-all pt-16 ${masterVerified
-            ? 'opacity-100 translate-y-0 duration-[2000ms] delay-500'
-            : 'opacity-0 translate-y-4 duration-300 delay-0 pointer-events-none'
-            } ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}
-        >
-          <EntriesList
-            entries={entries}
-            error={entriesError}
-            visibleId={visibleId}
-            visiblePassword={visiblePassword}
-            entryError={entryError}
-            entryLoading={entryLoading}
-            autoHideSeconds={autoHideSeconds}
-            onView={viewEntry}
-            onRemove={removeEntry}
-            onNew={entryModal.openAdd}
-            onEdit={(entry) => entryModal.openEdit(entry)}
+        </aside>}
+        {!masterVerified && !showSettings && <main className="gate">
+          <div className="gate-inner">
+            <div className="seal" aria-hidden="true">
+              <svg viewBox="0 0 640 224">
+                {Array.from({ length: 19 }, (_, i) =>
+                  <ellipse key={i} cx="320" cy="112" rx={104 + i * 10} ry={60 + i * 2.4}
+                    transform={'rotate(' + ((i - 9) * 1.65) + ' 320 112)'} />)}
+              </svg>
+              <img src="/images/serenity.svg" alt="" />
+            </div>
+            <h1>SERENITY</h1>
+            <div className="gate-form" key={interactionState}>
+              {interactionState === 'intro' ? <>
+                <p>Un coffre chiffré pour vos identifiants, sur cet appareil.</p>
+                <button className="primary" onClick={() => setInteractionState('picker')}>Configurer mon coffre <Icon name="arrow" /></button>
+              </> : interactionState === 'picker' ?
+                <VaultPicker vaultPath={vaultPath} vaultError={vaultError} isExiting={isExiting}
+                  onBrowse={handleSelectVault} onContinue={handleCreateVault} /> :
+                <>
+                  <div className="gate-file" title={vaultPath}>
+                    <Icon name="lock" size={14} />
+                    {vaultProfiles.length > 1 ? (
+                      <select
+                        className="gate-vault-select"
+                        aria-label="Choisir un coffre"
+                        value={activeVaultId || ''}
+                        onChange={(e) => handleSwitchVault(e.target.value)}
+                      >
+                        {vaultProfiles.map((profile) => (
+                          <option key={profile.id} value={profile.id}>{profile.name}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span>{activeLabel}</span>
+                    )}
+                  </div>
+                  {showRecoveryForm ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        if (recoveryLoading) return
+                        if (recoveryNewPassword !== recoveryConfirmPassword) {
+                          setRecoveryError('La confirmation ne correspond pas.')
+                          return
+                        }
+                        setRecoveryLoading(true)
+                        setRecoveryError(null)
+                        window.ipc.send('recovery-recover', {
+                          filePath: vaultPath,
+                          recoveryKey: recoveryKeyInput,
+                          newPassword: recoveryNewPassword,
+                        })
+                      }}
+                    >
+                      <label>Clé de récupération
+                        <input
+                          autoFocus
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={recoveryKeyInput}
+                          onChange={(e) => setRecoveryKeyInput(e.target.value)}
+                          placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+                        />
+                      </label>
+                      <label>Nouveau mot de passe maître
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={recoveryNewPassword}
+                          onChange={(e) => setRecoveryNewPassword(e.target.value)}
+                          placeholder="Nouveau mot de passe"
+                        />
+                      </label>
+                      <label>Confirmation
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={recoveryConfirmPassword}
+                          onChange={(e) => setRecoveryConfirmPassword(e.target.value)}
+                          placeholder="Confirmer le mot de passe"
+                        />
+                      </label>
+                      {recoveryError && <p role="alert">{recoveryError}</p>}
+                      <button className="primary" disabled={recoveryLoading || !recoveryKeyInput.trim() || !recoveryNewPassword || !recoveryConfirmPassword}>
+                        {recoveryLoading ? 'Récupération…' : 'Réinitialiser le mot de passe'}
+                      </button>
+                      <button type="button" className="gate-hello" onClick={() => { setShowRecoveryForm(false); setRecoveryError(null) }}>
+                        Retour au mot de passe maître
+                      </button>
+                    </form>
+                  ) : <>
+                    <MasterPrompt masterPassword={masterPassword} masterConfirm={masterConfirm}
+                      masterError={masterError} masterVerified={masterVerified} masterLoading={masterLoading}
+                      requireConfirm={requireMasterConfirm} onPasswordChange={setMasterPassword}
+                      onConfirmChange={setMasterConfirm} onSubmit={handleVerifyMaster} />
+                    <div className="gate-alt-actions">
+                      {!requireMasterConfirm && security?.enrolled && security.available &&
+                        <button type="button" className="gate-hello" onClick={() => window.ipc.send('security-action', { action: 'unlock' })}>
+                          <Icon name="fingerprint" size={15} />Windows Hello
+                        </button>}
+                      {!requireMasterConfirm && hasRecoveryKey &&
+                        <button type="button" className="gate-hello" onClick={() => { setShowRecoveryForm(true); setRecoveryError(null) }}>
+                          <Icon name="key" size={14} />Clé de récupération
+                        </button>}
+                    </div>
+                  </>}
+                </>}
+            </div>
+          </div>
+          {hasMasterSetup && <button className="gate-settings" onClick={() => navigate('settings')}><Icon name="settings" />Paramètres</button>}
+        </main>}
+        {masterVerified && !showSettings && section === 'totp' && (
+          <TotpView
+            entries={totpEntries}
+            faviconsEnabled={faviconsEnabled}
+            openPalette={() => showPalette(true)}
+            notify={pushToast}
           />
-        </div>
-
-        {/* Relock Button */}
-        <div
-          className={`fixed bottom-8 right-8 z-[80] transition-all duration-700 ${masterVerified ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
-            } ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}
-        >
-          <button
-            onClick={relock}
-            className="group flex items-center gap-3 px-2.5 py-2.5 bg-white/5 border border-white/10 rounded-full hover:bg-white/10 hover:border-white/20 transition-all duration-300"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-gray-500 group-hover:text-white transition-colors"
-            >
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Settings Button */}
-        <div
-          className={`fixed bottom-8 left-8 z-[80] transition-all duration-700 ${hasMasterSetup ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
-            } ${showSettings ? 'opacity-0 pointer-events-none' : ''}`}
-        >
-          <button
-            onClick={handleOpenSettings}
-            className="group flex items-center gap-3 px-2.5 py-2.5 bg-white/5 border border-white/10 rounded-full hover:bg-white/10 hover:border-white/20 transition-all duration-300"
-            title="Settings"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-gray-500 group-hover:text-white transition-colors"
-            >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.87.34l-.06.06A2 2 0 0 1 3.3 17l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.5-1H2a2 2 0 0 1 0-4h.09a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06A2 2 0 0 1 6 3.3l.06.06a1.7 1.7 0 0 0 1.87.34H8a1.7 1.7 0 0 0 1-1.5V2a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 1 1.5h.07a1.7 1.7 0 0 0 1.87-.34l.06-.06A2 2 0 0 1 20.7 6l-.06.06a1.7 1.7 0 0 0-.34 1.87V8a1.7 1.7 0 0 0 1.5 1H22a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.5 1z" />
-            </svg>
-          </button>
-        </div>
-
+        )}
+        {masterVerified && !showSettings && section === 'passkeys' && (
+          <PasskeysView
+            entries={passkeyEntries}
+            faviconsEnabled={faviconsEnabled}
+            openPalette={() => showPalette(true)}
+            notify={pushToast}
+          />
+        )}
+        {masterVerified && !showSettings && (section === 'notes' || section === 'cards' || section === 'identities' || section === 'attachments') && (
+          <RichVaultView
+            section={section as RichSection}
+            notes={noteEntries}
+            cards={cardEntries}
+            identities={identityEntries}
+            attachments={attachmentEntries}
+            openPalette={() => showPalette(true)}
+            notify={pushToast}
+          />
+        )}
+        {masterVerified && !showSettings && !['totp', 'passkeys', 'notes', 'cards', 'identities', 'attachments'].includes(section) && <EntriesList key={section} section={section} focus={focus} openPalette={() => showPalette(true)} faviconsEnabled={faviconsEnabled} entries={entries} error={entriesError}
+          visibleId={visibleId} visiblePassword={visiblePassword} entryError={entryError}
+          entryLoading={entryLoading} autoHideSeconds={autoHideSeconds} onView={viewEntry}
+          onRemove={removeEntry} onNew={entryModal.openAdd} onEdit={entryModal.openEdit}
+          onHide={closeEntry} notify={pushToast} />}
+        {masterVerified && palette && <CommandPalette entries={entries} faviconsEnabled={faviconsEnabled}
+          profiles={vaultProfiles} activeVaultId={activeVaultId} onSwitchVault={handleSwitchVault}
+          go={navigate} add={() => { navigate('vault'); entryModal.openAdd() }} lock={relock} close={() => showPalette(false)} />}
         <NewEntryModal
+          folders={folders}
           open={entryModal.isOpen && masterVerified && !showSettings}
           isSaving={entryModal.isSaving}
           isLoading={entryModal.isLoading}
@@ -604,17 +850,32 @@ export default function HomePage() {
           onQuit={handleCloseQuit}
         />
         <SettingsModal
+          unlocked={masterVerified}
           open={showSettings}
-          onClose={handleCloseSettings}
+          section={section}
+          onClose={() => navigate('vault')}
           vaultPath={vaultPath}
+          profiles={vaultProfiles}
+          activeVaultId={activeVaultId}
           minimizeOnClose={minimizeOnClose}
           autoHidePasswordEnabled={autoHidePasswordEnabled}
+          autoLockMinutes={autoLockMinutes}
+          onChangeAutoLock={(value) => {
+            setAutoLockMinutes(value)
+            window.ipc.send('settings-set', { key: 'autoLockMinutes', value })
+          }}
           autoHidePasswordSeconds={autoHidePasswordSeconds}
+          faviconsEnabled={faviconsEnabled}
           syncEnabled={syncEnabled}
           onChangeVault={handleChangeVaultLocation}
+          onSwitchVault={handleSwitchVault}
+          onAddVault={handleAddVault}
+          onRenameVault={handleRenameVault}
+          onRemoveVault={handleRemoveVault}
           onToggleMinimize={handleToggleMinimizeOnClose}
           onToggleAutoHidePassword={handleToggleAutoHidePassword}
           onChangeAutoHidePasswordSeconds={handleChangeAutoHidePasswordSeconds}
+          onToggleFavicons={handleToggleFavicons}
           onToggleSync={handleToggleSync}
         />
         <SyncSetupModal

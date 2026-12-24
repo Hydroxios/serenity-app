@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import type { UrlMatchRule } from './useVaultEntries'
+
 type Mode = 'add' | 'edit'
 
-type EntryDraft = {
+export type EntryDraft = {
+  folder?: string
+  tags?: string[]
+  favorite?: boolean
   id?: string
   url: string
+  urls?: string[]
+  matchRule?: UrlMatchRule
   username?: string
   password: string
+  totp?: string
+  notes?: string
+  fields?: { id: string; label: string; value: string; hidden?: boolean }[]
 }
 
 export function useEntryModal() {
@@ -29,11 +39,18 @@ export function useEntryModal() {
       if (typeof id !== 'string' || typeof url !== 'string' || typeof password !== 'string') {
         return
       }
+      const { folder, tags, favorite, urls, matchRule, totp, notes, fields } = payload as EntryDraft
       setDraft({
+        folder, tags, favorite,
         id,
         url,
+        urls: Array.isArray(urls) ? urls : [],
+        matchRule: matchRule || 'base-domain',
         username: typeof username === 'string' ? username : undefined,
         password,
+        totp: typeof totp === 'string' ? totp : '',
+        notes: typeof notes === 'string' ? notes : '',
+        fields: Array.isArray(fields) ? fields : [],
       })
       setIsLoading(false)
     })
@@ -74,7 +91,7 @@ export function useEntryModal() {
   const openAdd = useCallback(() => {
     setMode('add')
     setError(null)
-    setDraft({ url: '', username: '', password: '' })
+    setDraft({ url: '', urls: [], matchRule: 'base-domain', username: '', password: '', totp: '', notes: '', fields: [] })
     setIsLoading(false)
     setIsOpen(true)
   }, [])
@@ -83,7 +100,7 @@ export function useEntryModal() {
     setMode('edit')
     setError(null)
     setIsLoading(true)
-    setDraft({ id: entry.id, url: entry.url, username: entry.username, password: '' })
+    setDraft({ id: entry.id, url: entry.url, urls: [], matchRule: 'base-domain', username: entry.username, password: '', totp: '', notes: '', fields: [] })
     setIsOpen(true)
     window.ipc.send('vault-get-entry', entry.id)
   }, [])
@@ -96,7 +113,7 @@ export function useEntryModal() {
     setDraft(null)
   }, [])
 
-  const submit = useCallback((payload: { url: string; username?: string; password: string }) => {
+  const submit = useCallback((payload: EntryDraft) => {
     if (mode === 'edit' && draft?.id) {
       setIsSaving(true)
       setError(null)
@@ -110,7 +127,7 @@ export function useEntryModal() {
 
   const initial = useMemo(() => {
     if (!draft) return undefined
-    return { url: draft.url, username: draft.username, password: draft.password }
+    return draft
   }, [draft])
 
   return {

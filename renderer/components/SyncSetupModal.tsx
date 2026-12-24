@@ -41,14 +41,14 @@ export default function SyncSetupModal({
   }
 
   const title = mode === 'setup' ? 'Synchronisation locale' : 'Activer la synchronisation'
-  const subtitle = mode === 'setup' ? 'P2P sur le reseau' : 'Validation requise'
+  const subtitle = mode === 'setup' ? 'Appareils du réseau local' : 'Validation requise'
   const description =
-    'Synchronise automatiquement votre vault avec les appareils connectes au meme reseau local.'
+    'Synchronisez votre coffre avec les appareils connectés au même réseau local.'
 
   return (
     <div className="fixed inset-0 z-[115] flex items-center justify-center px-6">
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onCancel} />
-      <div className="relative w-full max-w-md border border-white/10 rounded-2xl bg-black/90 px-6 py-5 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
+      <div role="dialog" aria-modal="true" className="dialog-surface relative w-full max-w-md border border-white/10 rounded-2xl bg-black/90 px-6 py-5 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
         <div className="flex items-start justify-between">
           <div>
             <h3 className="text-lg font-light tracking-[0.28em] uppercase text-white">
@@ -62,7 +62,7 @@ export default function SyncSetupModal({
             type="button"
             className="text-gray-500 hover:text-white transition-colors"
             onClick={onCancel}
-            aria-label="Close"
+            aria-label="Fermer"
           >
             ✕
           </button>
@@ -74,7 +74,7 @@ export default function SyncSetupModal({
 
         <div className="mt-5">
           <label className="text-[10px] uppercase tracking-[0.25em] text-gray-500">
-            Mot de passe maitre
+            Mot de passe maître
           </label>
           <input
             type="password"

@@ -12,13 +12,15 @@ export function useMasterPassword() {
         const cleanupVerified = window.ipc.on('master-password-verified', () => {
             setMasterLoading(false)
             setMasterError(null)
+            setMasterPassword('')
+            setMasterConfirm('')
             setMasterVerified(true)
             setRequireMasterConfirm(false)
         })
         const cleanupInvalid = window.ipc.on('master-password-invalid', (message: unknown) => {
             setMasterLoading(false)
             setMasterVerified(false)
-            setMasterError(typeof message === 'string' ? message : 'Master password invalid.')
+            setMasterError(typeof message === 'string' && message.includes('Windows Hello') ? message : 'Impossible de déverrouiller le coffre. Vérifiez le mot de passe maître.')
         })
         return () => {
             cleanupVerified()
@@ -28,15 +30,15 @@ export function useMasterPassword() {
 
     const verifyMaster = useCallback((vaultPath: string) => {
         if (!vaultPath) {
-            setMasterError('Vault path is missing.')
+            setMasterError('Choisissez un fichier de coffre.')
             return
         }
         if (!masterPassword) {
-            setMasterError('Enter your master password.')
+            setMasterError('Saisissez le mot de passe maître.')
             return
         }
         if (requireMasterConfirm && masterPassword !== masterConfirm) {
-            setMasterError('Passwords do not match.')
+            setMasterError('Les mots de passe ne correspondent pas.')
             return
         }
         setMasterLoading(true)
@@ -47,13 +49,20 @@ export function useMasterPassword() {
         })
     }, [masterPassword, masterConfirm, requireMasterConfirm])
 
-    const relock = useCallback(() => {
+    const reset = useCallback(() => {
+        setMasterLoading(false)
         setMasterVerified(false)
         setMasterPassword('')
         setMasterConfirm('')
         setMasterError(null)
-        window.ipc.send('vault-lock', null)
     }, [])
+
+    useEffect(() => window.ipc.on('vault-locked', reset), [reset])
+
+    const relock = useCallback(() => {
+        reset()
+        window.ipc.send('vault-lock', null)
+    }, [reset])
 
     return {
         masterPassword,

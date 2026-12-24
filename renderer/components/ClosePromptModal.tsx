@@ -21,21 +21,21 @@ export default function ClosePromptModal({
         className="absolute inset-0 bg-black/70 backdrop-blur-sm"
         onClick={onCancel}
       />
-      <div className="relative w-full max-w-md border border-white/10 rounded-2xl bg-black/90 px-6 py-5 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
+      <div role="dialog" aria-modal="true" className="dialog-surface relative w-full max-w-md border border-white/10 rounded-2xl bg-black/90 px-6 py-5 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
         <div className="flex items-start justify-between">
           <div>
             <h3 className="text-lg font-light tracking-[0.28em] uppercase text-white">
               Fermer Serenity
             </h3>
             <p className="text-[11px] text-gray-500 tracking-[0.25em] uppercase mt-2">
-              Réduire ou Quitter
+              Ce choix sera mémorisé.
             </p>
           </div>
           <button
             type="button"
             className="text-gray-500 hover:text-white transition-colors"
             onClick={onCancel}
-            aria-label="Close"
+            aria-label="Fermer"
           >
             ✕
           </button>

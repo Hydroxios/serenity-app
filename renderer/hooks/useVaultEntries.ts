@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-type VaultEntry = {
+export type UrlMatchRule = 'base-domain' | 'host' | 'exact' | 'never'
+
+export type VaultEntry = {
+  deletedAt?: number
+  favorite?: boolean
+  folder?: string
+  tags?: string[]
+  urls?: string[]
+  matchRule?: UrlMatchRule
+  hasTotp?: boolean
+  hasNotes?: boolean
+  fieldCount?: number
+  history?: { versionId: string; savedAt: number; url: string; username?: string }[]
   id: string
   url: string
   username?: string
@@ -16,9 +28,9 @@ export function useVaultEntries(
   const [visiblePassword, setVisiblePassword] = useState<string | null>(null)
   const [entryError, setEntryError] = useState<string | null>(null)
   const [entryLoading, setEntryLoading] = useState(false)
+  const requested = useRef<string | null>(null)
   const autoHideTimerRef = useRef<number | null>(null)
   const autoHideIntervalRef = useRef<number | null>(null)
-  const clearEntriesTimerRef = useRef<number | null>(null)
   const [autoHideSeconds, setAutoHideSeconds] = useState<number | null>(null)
 
   const refresh = useCallback(() => {
@@ -39,9 +51,10 @@ export function useVaultEntries(
       const entries = payload
         .filter((value) => value && typeof value === 'object')
         .map((value) => {
-          const entry = value as { id?: unknown; url?: unknown; username?: unknown }
+          const entry = value as VaultEntry
           if (typeof entry.id !== 'string' || typeof entry.url !== 'string') return null
           return {
+            ...entry,
             id: entry.id,
             url: entry.url,
             username: typeof entry.username === 'string' ? entry.username : undefined,
@@ -49,6 +62,10 @@ export function useVaultEntries(
         })
         .filter((entry) => Boolean(entry)) as VaultEntry[]
       setEntries(entries)
+      requested.current = null
+      setVisiblePassword(null)
+      setVisibleId(null)
+      setEntryLoading(false)
       setError(null)
     })
     const cleanupListError = window.ipc.on('vault-list-error', (message: unknown) => {
@@ -64,7 +81,7 @@ export function useVaultEntries(
       if (!payload || typeof payload !== 'object') return
       const { id, url, password } = payload as { id?: unknown; url?: unknown; password?: unknown }
       if (typeof id === 'string' && typeof url === 'string' && typeof password === 'string') {
-        if (visibleId && id !== visibleId) return
+        if (id !== requested.current) return
         setVisibleId(id)
         setVisiblePassword(password)
         setEntryError(null)
@@ -94,6 +111,7 @@ export function useVaultEntries(
   }, [])
 
   const viewEntry = useCallback((id: string) => {
+    requested.current = visibleId === id ? null : id
     if (visibleId === id) {
       setVisibleId(null)
       setVisiblePassword(null)
@@ -109,6 +127,7 @@ export function useVaultEntries(
   }, [visibleId])
 
   const closeEntry = useCallback(() => {
+    requested.current = null
     setVisibleId(null)
     setVisiblePassword(null)
     setEntryError(null)
@@ -148,29 +167,17 @@ export function useVaultEntries(
   }, [visibleId, visiblePassword, entryLoading, entryError, closeEntry, options.autoHideEnabled, options.autoHideSecondsSetting])
 
   useEffect(() => {
-    if (clearEntriesTimerRef.current) {
-      window.clearTimeout(clearEntriesTimerRef.current)
-      clearEntriesTimerRef.current = null
-    }
     if (masterVerified) {
       refresh()
       return
     }
+    requested.current = null
     setVisibleId(null)
     setVisiblePassword(null)
     setEntryError(null)
     setEntryLoading(false)
-    clearEntriesTimerRef.current = window.setTimeout(() => {
-      setEntries([])
-      setError(null)
-      clearEntriesTimerRef.current = null
-    }, 350)
-    return () => {
-      if (clearEntriesTimerRef.current) {
-        window.clearTimeout(clearEntriesTimerRef.current)
-        clearEntriesTimerRef.current = null
-      }
-    }
+    setEntries([])
+    setError(null)
   }, [masterVerified, refresh])
 
   return {
