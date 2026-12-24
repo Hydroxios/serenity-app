@@ -31,7 +31,7 @@ static bool ReadRect(napi_env env, napi_value *args, double *rect) {
   return true;
 }
 
-static napi_value Boolean(napi_env env, bool value) {
+static napi_value MakeBool(napi_env env, bool value) {
   napi_value result;
   napi_get_boolean(env, value, &result);
   return result;
@@ -40,9 +40,9 @@ static napi_value Boolean(napi_env env, bool value) {
 static napi_value Available(napi_env env, napi_callback_info) {
   if (@available(macOS 12.0, *)) {
     LAContext *context = [[LAContext alloc] init];
-    return Boolean(env, [context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:nil]);
+    return MakeBool(env, [context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:nil]);
   }
-  return Boolean(env, false);
+  return MakeBool(env, false);
 }
 
 static void Deliver(napi_env env, napi_value callback, void *, void *data) {
@@ -65,18 +65,18 @@ static napi_value Start(napi_env env, napi_callback_info info) {
   size_t length = 0;
   double rect[4];
   if (count < 6 || napi_get_buffer_info(env, args[0], &bytes, &length) != napi_ok || length != sizeof(void *)
-      || !ReadRect(env, args + 1, rect)) return Boolean(env, false);
+      || !ReadRect(env, args + 1, rect)) return MakeBool(env, false);
   if (@available(macOS 12.0, *)) {
     void *pointer = nullptr;
     std::memcpy(&pointer, bytes, sizeof(pointer));
     NSView *parent = (__bridge NSView *)pointer;
-    if (!parent) return Boolean(env, false);
+    if (!parent) return MakeBool(env, false);
 
     napi_value name;
     napi_threadsafe_function deliver;
     napi_create_string_utf8(env, "serenity-touchid", NAPI_AUTO_LENGTH, &name);
     if (napi_create_threadsafe_function(env, args[5], nullptr, name, 0, 1, nullptr, nullptr, nullptr, Deliver, &deliver) != napi_ok) {
-      return Boolean(env, false);
+      return MakeBool(env, false);
     }
     napi_unref_threadsafe_function(env, deliver);
 
@@ -96,9 +96,9 @@ static napi_value Start(napi_env env, napi_callback_info info) {
       if (napi_call_threadsafe_function(deliver, data, napi_tsfn_nonblocking) != napi_ok) delete data;
       napi_release_threadsafe_function(deliver, napi_tsfn_release);
     }];
-    return Boolean(env, true);
+    return MakeBool(env, true);
   }
-  return Boolean(env, false);
+  return MakeBool(env, false);
 }
 
 static napi_value Move(napi_env env, napi_callback_info info) {
