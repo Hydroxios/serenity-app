@@ -10,8 +10,21 @@ files:
       - package.json
       - app
 publish: null
+afterPack: ./scripts/adhoc-sign.cjs
 win:
   icon: resources/icon.ico
-extraResources:
-  - from: resources/icon.ico
-    to: icon.ico
+  extraResources:
+    - from: resources/icon.ico
+      to: icon.ico
+mac:
+  icon: resources/icon.icns
+  category: public.app-category.productivity
+  identity: null
+  target: dmg
+  extendInfo:
+    NSLocalNetworkUsageDescription: Serenity synchronise vos coffres avec vos autres appareils sur le réseau local.
+  extraResources:
+    - from: resources/tray.png
+      to: tray.png
+    - from: resources/tray@2x.png
+      to: tray@2x.png

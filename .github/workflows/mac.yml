@@ -1,0 +1,39 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx nextron build --no-pack
+      - run: npx electron-builder --mac dmg --x64 --arm64 --publish never
+      - name: Check signature and startup
+        run: |
+          app=dist/mac-arm64/Serenity.app
+          codesign --verify --deep --strict "$app"
+          codesign --verify --deep --strict dist/mac/Serenity.app
+          "$app/Contents/MacOS/Serenity" & pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: serenity-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
