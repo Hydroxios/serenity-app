@@ -13,7 +13,8 @@ export function normalizeProfilePath(filePath: string): string {
 }
 
 export function defaultProfileName(filePath: string): string {
-  const base = path.basename(filePath).replace(/\.sv$/i, '').replace(/^\.+/, '').trim()
+  // win32 parsing accepts both separators on every platform.
+  const base = path.win32.basename(filePath).replace(/\.sv$/i, '').replace(/^\.+/, '').trim()
   if (!base || base.toLowerCase() === 'serenity') return 'Personnel'
   return base.charAt(0).toUpperCase() + base.slice(1)
 }
