@@ -1,4 +1,5 @@
 import SecurityPanel from './SecurityPanel'
+import SyncPanel from './SyncPanel'
 import DistributionPanel from './DistributionPanel'
 import type { VaultProfileItem } from './VaultSwitcher'
 import React, { useEffect, useState } from 'react'
@@ -16,7 +17,6 @@ type SettingsModalProps = {
   autoHidePasswordEnabled: boolean
   autoHidePasswordSeconds: number
   faviconsEnabled: boolean
-  syncEnabled: boolean
   onClose: () => void
   onChangeVault: () => void
   onSwitchVault: (id: string) => void
@@ -27,7 +27,6 @@ type SettingsModalProps = {
   onToggleAutoHidePassword: (value: boolean) => void
   onChangeAutoHidePasswordSeconds: (value: number) => void
   onToggleFavicons: (value: boolean) => void
-  onToggleSync: (value: boolean) => void
 }
 
 export default function SettingsModal({
@@ -43,7 +42,6 @@ export default function SettingsModal({
   autoHidePasswordEnabled,
   autoHidePasswordSeconds,
   faviconsEnabled,
-  syncEnabled,
   onClose,
   onChangeVault,
   onSwitchVault,
@@ -54,7 +52,6 @@ export default function SettingsModal({
   onToggleAutoHidePassword,
   onChangeAutoHidePasswordSeconds,
   onToggleFavicons,
-  onToggleSync,
 }: SettingsModalProps) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -172,11 +169,10 @@ export default function SettingsModal({
         <div className="settings-group">
           <div className="setting"><div>Fichier local<small title={vaultPath}>{vaultPath}</small></div>
             <button className="secondary" onClick={onChangeVault}>Changer</button></div>
-          <label className="setting"><div>Synchronisation locale<small>Utilisez Serenity 1.2 sur tous les appareils du réseau.</small></div>
-            <input type="checkbox" checked={syncEnabled} onChange={e => onToggleSync(e.target.checked)} /></label>
           <label className="setting"><div>Réduire à la fermeture<small>Garder Serenity dans la zone de notification.</small></div>
             <input type="checkbox" checked={minimizeOnClose} onChange={e => onToggleMinimize(e.target.checked)} /></label>
         </div>
+        <SyncPanel unlocked={unlocked} />
         <h2>Confidentialité</h2>
         <div className="settings-group">
           <label className="setting"><div>Verrouillage après inactivité<small>Le coffre se verrouille aussi à la mise en veille et au verrouillage de l’écran.</small></div>

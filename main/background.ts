@@ -16,7 +16,7 @@ import {
   startSocketServer,
   stopSocketServer,
 } from './services/socket'
-import { getSyncStatus, initializeSyncService, stopSyncService } from './services/sync'
+import { initializeSyncService, stopSyncService } from './services/sync'
 import { getMasterPassword, setMasterPassword } from './services/session'
 import { registerSecurity } from './ipc/security'
 import { registerIpcHandlers } from './ipc'
@@ -163,13 +163,6 @@ if (isProd) {
       preload: path.join(__dirname, 'preload.js'),
     },
   })
-  mainWindow.webContents.on('did-finish-load', () => {
-    const status = getSyncStatus()
-    if (status.running) {
-      mainWindow?.webContents.send('sync-started', null)
-    }
-  })
-
   createTray()
 
   mainWindow.on('close', (event) => {

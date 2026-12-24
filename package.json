@@ -2,7 +2,7 @@
   "private": true,
   "name": "serenity",
   "description": "Serenity",
-  "version": "1.8.0-beta.1",
+  "version": "1.8.0-beta.2",
   "author": "Hydroxios",
   "main": "app/background.js",
   "scripts": {

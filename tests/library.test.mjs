@@ -29,7 +29,7 @@ test('migration and rotation retain encrypted organization, without exposing his
   const before = await readFile(file)
   assert.equal(JSON.parse(before).version, 1)
   await change('favorite')
-  await assert.rejects(saveRemoteSnapshot(file, before, false), /Serenity 1.2/)
+  await assert.rejects(saveRemoteSnapshot(file, before), /Serenity 1.2/)
   assert.equal((await list())[0].history.length, 0)
   const url = 'https://new.example'
   await updateEntryById(id, { url, username: 'other', password: 'next-secret', folder: 'Projets', tags: [' alpha ', 'alpha', 'beta'] }, key, file)

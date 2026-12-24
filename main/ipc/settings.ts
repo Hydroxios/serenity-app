@@ -12,8 +12,6 @@ export function registerSettingsHandlers(store: Store<SerenityStore>) {
       autoHidePasswordEnabled: store.get('autoHidePasswordEnabled', true),
       autoHidePasswordSeconds: store.get('autoHidePasswordSeconds', 5),
       faviconsEnabled: store.get('faviconsEnabled', true),
-      syncEnabled: store.get('syncEnabled', false),
-      syncSetupDone: store.get('syncSetupDone', false),
     })
   })
 

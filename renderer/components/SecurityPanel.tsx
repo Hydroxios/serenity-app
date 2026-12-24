@@ -6,6 +6,7 @@ type State = {
   seconds: number
   devices: { id: string; name: string }[]
   code?: string
+  method: 'Touch ID' | 'Windows Hello'
   available: boolean
   enrolled: boolean
 }
@@ -89,10 +90,10 @@ export default function SecurityPanel({ section }: { section: 'audit' | 'devices
           <button className={button} onClick={() => run('invite', name)}>Associer un navigateur</button>
         </div>}
       </div>}
-      {section === 'settings' && <><h2>Windows Hello</h2><div className="settings-group feature">
-        {state.enrolled ? <button className={button} onClick={() => run('disable')}>Désactiver Windows Hello</button>
+      {section === 'settings' && <><h2>{state.method}</h2><div className="settings-group feature">
+        {state.enrolled ? <button className={button} onClick={() => run('disable')}>Désactiver {state.method}</button>
           : state.available ? <>
-            <p className="text-gray-400">Serenity conservera une clé dérivée chiffrée par Windows sur ce poste.</p>
+            <p className="text-gray-400">Serenity conservera une clé dérivée chiffrée par le système sur ce poste.</p>
             <form className="flex gap-2" onSubmit={event => {
               event.preventDefault()
               run('enroll', password)
@@ -100,7 +101,7 @@ export default function SecurityPanel({ section }: { section: 'audit' | 'devices
             }}>
               <input className={input} type="password" autoComplete="off" required placeholder="Mot de passe maître"
                 value={password} onChange={e => setPassword(e.target.value)} />
-              <button className={button}>Activer Windows Hello</button>
+              <button className={button}>Activer {state.method}</button>
             </form>
           </> : <p className="text-gray-400">Indisponible sur ce poste. Utilisez le mot de passe maître.</p>}
       </div></>}

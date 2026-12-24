@@ -14,8 +14,7 @@ export type SerenityStore = {
   autoHidePasswordSeconds?: number
   faviconsEnabled?: boolean
   syncEnabled?: boolean
-  syncSetupDone?: boolean
-  syncLastUpdatedAt?: number
+  syncLinks?: import('../services/syncNode').SyncLink[]
   deviceId?: string
   autoUpdateEnabled?: boolean
   updateFeedUrl?: string

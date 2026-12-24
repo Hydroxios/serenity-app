@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, safeStorage } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, safeStorage, systemPreferences } from 'electron'
 import type Store from 'electron-store'
 import type { SerenityStore } from '../types'
 import { sessionGeneration, onSessionChange } from '../services/autoLock'
@@ -15,6 +15,27 @@ export function registerSecurity(store: Store<SerenityStore>) {
   const seal = (value: string) => safeStorage.encryptString(value).toString('base64')
   const unseal = (value: string) => safeStorage.decryptString(Buffer.from(value, 'base64'))
   const registry = pairingRegistry(() => store.get('devices', []), devices => store.set('devices', devices), seal, unseal)
+  const method = process.platform === 'darwin' ? 'Touch ID' : 'Windows Hello'
+  const checkBiometrics = async () => {
+    if (!safeStorage.isEncryptionAvailable()) return false
+    if (process.platform === 'darwin') return systemPreferences.canPromptTouchID()
+    if (process.platform !== 'win32') return false
+    const hello = require('@onekeyfe/electron-windows-hello') as typeof import('@onekeyfe/electron-windows-hello')
+    return await hello.checkAvailability() === 'available'
+  }
+  // Rejects unless the user is verified by the system.
+  const promptBiometrics = async (window: BrowserWindow, enroll: boolean) => {
+    if (process.platform === 'darwin') {
+      await systemPreferences.promptTouchID(enroll ? 'activer Touch ID pour Serenity' : 'déverrouiller Serenity')
+      return
+    }
+    const hello = require('@onekeyfe/electron-windows-hello') as typeof import('@onekeyfe/electron-windows-hello')
+    const result = await hello.requestVerification({
+      windowHandle: window.getNativeWindowHandle(),
+      message: enroll ? 'Activer Windows Hello pour Serenity' : 'Déverrouiller Serenity',
+    })
+    if (result !== 'verified') throw new Error()
+  }
   let audit: AbortController | undefined
   let verifying = false
   let available = false
@@ -25,7 +46,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
     const hello = store.get('hello')
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send('security-state', {
-        available, enrolled: !!hello && hello.path === getVaultPath(),
+        method, available, enrolled: !!hello && hello.path === getVaultPath(),
         seconds: clipboardDelay(store.get('clipboardSeconds', 30)),
         devices: unlocked ? devices : [], code: unlocked ? registry.current()?.code : undefined,
       })
@@ -118,10 +139,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
   ipcMain.on('security-status', async () => {
     refresh()
     try {
-      if (process.platform === 'win32' && safeStorage.isEncryptionAvailable()) {
-        const hello = require('@onekeyfe/electron-windows-hello') as typeof import('@onekeyfe/electron-windows-hello')
-        available = await hello.checkAvailability() === 'available'
-      }
+      available = await checkBiometrics()
     } catch { available = false }
     refresh()
   })
@@ -170,13 +188,8 @@ export function registerSecurity(store: Store<SerenityStore>) {
           try {
             if (enroll) key = await verifiedKey(value, path)
             if (!current()) return
-            const hello = require('@onekeyfe/electron-windows-hello') as typeof import('@onekeyfe/electron-windows-hello')
-            const result = await hello.requestVerification({
-              windowHandle: window.getNativeWindowHandle(),
-              message: enroll ? 'Activer Windows Hello pour Serenity' : 'Déverrouiller Serenity',
-            })
+            await promptBiometrics(window, enroll)
             if (!current() || path !== getVaultPath()) return
-            if (result !== 'verified') throw new Error()
             if (enroll && key) {
               store.set('hello', { path, key: seal(key.toString('base64')) })
             } else {
@@ -200,7 +213,7 @@ export function registerSecurity(store: Store<SerenityStore>) {
       refresh()
     } catch {
       if (!current()) return
-      if (data.action === 'unlock') event.reply('master-password-invalid', 'Windows Hello indisponible ou annulé. Utilisez le mot de passe maître.')
+      if (data.action === 'unlock') event.reply('master-password-invalid', `${method} indisponible ou annulé. Utilisez le mot de passe maître.`)
       else event.reply('security-error', data.action === 'audit' ? 'Audit interrompu. Réessayez en mode local.' : 'Opération annulée ou indisponible. Vérifiez vos paramètres.')
     }
   })

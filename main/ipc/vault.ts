@@ -7,6 +7,7 @@ import {
     ensureVaultFile,
     getEntryById,
     getPasswordForEntry,
+    getVaultPath,
     getVaultStatus,
     hideVaultFile,
     listVaultUrls,
@@ -125,8 +126,8 @@ export function registerVaultHandlers(store: Store<SerenityStore>) {
         if (typeof id !== 'string' || !id.trim()) return
         try {
             const { profiles, activeId } = readProfiles()
-            if (id === activeId) return
             const target = profiles.find((p) => p.id === id)
+            if (id === activeId && getVaultPath() === target?.path) return
             if (!target) {
                 event.reply('vault-profile-error', 'Coffre introuvable.')
                 return

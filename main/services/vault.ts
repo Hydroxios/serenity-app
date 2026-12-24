@@ -84,7 +84,16 @@ const writeFileAtomic = async (filePath: string, data: string) => {
   await fs.mkdir(path.dirname(filePath), { recursive: true })
   const tempPath = `${filePath}.tmp`
   await fs.writeFile(tempPath, data, 'utf8')
-  await fs.rename(tempPath, filePath)
+  // On Windows, another process or a synchronization read can hold the file briefly.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(tempPath, filePath)
+      return
+    } catch (error) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code || '')) throw error
+      await new Promise(resolve => setTimeout(resolve, 10 + attempt * 5))
+    }
+  }
 }
 
 export const hideVaultFile = async (filePath: string) => {
@@ -999,14 +1008,53 @@ function serializeWrite<A extends unknown[], R>(operation: (...args: A) => Promi
 
 // Older clients cannot preserve history or trash. Never replace a migrated
 // vault with a v1 snapshot during automatic synchronization.
-export const saveRemoteSnapshot = serializeWrite(async (path: string, data: Buffer, setup: boolean) => {
+// The current file is always backed up first, and never replaced if it changed meanwhile.
+export const saveRemoteSnapshot = serializeWrite(async (vaultPath: string, data: Buffer, options: { expected?: string; backupDir?: string } = {}) => {
   const snapshot = JSON.parse(data.toString('utf8')) as VaultFile
   if (![1, 2].includes(snapshot?.version) || !snapshot.kdf) throw new Error('Format de coffre inconnu.')
-  if (!setup && snapshot.version === 1 && (await readVaultFile(path)).version === 2) {
+  if (snapshot.version === 1 && (await readVaultFile(vaultPath)).version === 2) {
     throw new Error('Mettez les autres appareils à jour vers Serenity 1.2 avant de synchroniser.')
   }
-  await writeFileAtomic(path, data.toString('utf8'))
+  const current = await fs.readFile(vaultPath)
+  if (options.expected && crypto.createHash('sha256').update(current).digest('hex') !== options.expected) {
+    throw new Error('Le coffre a changé pendant la synchronisation.')
+  }
+  if (options.backupDir) await backupVault(vaultPath, current, options.backupDir)
+  await writeFileAtomic(vaultPath, data.toString('utf8'))
 })
+
+// Keeps the 30 latest copies, plus the first of each day for the last 30 days with one.
+export async function backupVault(vaultPath: string, data: Buffer, backupDir: string) {
+  const id = crypto.createHash('sha256').update(vaultPath.toLowerCase()).digest('hex').slice(0, 8)
+  const prefix = `${path.basename(vaultPath, '.sv').replace(/^\.+/, '')}-${id}-`
+  await fs.mkdir(backupDir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  await fs.writeFile(path.join(backupDir, `${prefix}${stamp}-${crypto.randomBytes(2).toString('hex')}.sv`), data, { flag: 'wx' })
+  const copies = (await fs.readdir(backupDir)).filter(name => name.startsWith(prefix) && name.endsWith('.sv')).sort()
+  const firsts = new Map<string, string>()
+  for (const name of copies) {
+    const day = name.slice(prefix.length, prefix.length + 10)
+    if (!firsts.has(day)) firsts.set(day, name)
+  }
+  const keep = new Set([...copies.slice(-30), ...Array.from(firsts.values()).slice(-30)])
+  for (const name of copies) if (!keep.has(name)) await fs.unlink(path.join(backupDir, name))
+}
+
+// Network imports land in a new file. An existing vault is never overwritten.
+export async function writeImportedVault(directory: string, name: string, data: Buffer) {
+  const base = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60) || 'Coffre'
+  await fs.mkdir(directory, { recursive: true })
+  for (let index = 1; index < 1000; index++) {
+    const target = path.join(directory, `${base}${index > 1 ? ' ' + index : ''}.sv`)
+    try {
+      await fs.writeFile(target, data, { flag: 'wx' })
+      return target
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+  throw new Error('Impossible de créer le coffre importé.')
+}
 
 const saveEntries = async (
   entries: VaultEntries,

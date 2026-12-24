@@ -21,8 +21,7 @@ import RichVaultView, {
 import NewEntryModal from '../components/NewEntryModal'
 import ClosePromptModal from '../components/ClosePromptModal'
 import SettingsModal from '../components/SettingsModal'
-import SyncSetupModal from '../components/SyncSetupModal'
-import SyncSourceModal from '../components/SyncSourceModal'
+import { SyncPrompt, useSync } from '../components/SyncPanel'
 import ToastHost from '../components/ToastHost'
 import { useToasts } from '../hooks/useToasts'
 import { useMasterPassword } from '../hooks/useMasterPassword'
@@ -62,15 +61,8 @@ export default function HomePage() {
   const [autoLockMinutes, setAutoLockMinutes] = useState(5)
   const [autoHidePasswordSeconds, setAutoHidePasswordSeconds] = useState(5)
   const [faviconsEnabled, setFaviconsEnabled] = useState(true)
-  const [syncEnabled, setSyncEnabled] = useState(false)
-  const [syncSetupDone, setSyncSetupDone] = useState(false)
-  const [showSyncSetup, setShowSyncSetup] = useState(false)
-  const [showSyncEnable, setShowSyncEnable] = useState(false)
-  const [showSyncSource, setShowSyncSource] = useState(false)
-  const [syncPeer, setSyncPeer] = useState<{ peerId: string; name?: string | null; address?: string | null } | null>(null)
-  const [syncLoading, setSyncLoading] = useState(false)
-  const [syncError, setSyncError] = useState<string | null>(null)
-  const [hasShownSyncToast, setHasShownSyncToast] = useState(false)
+  const sync = useSync()
+  const syncEnabled = Boolean(sync?.enabled)
   const { toasts, pushToast, removeToast } = useToasts()
 
   const {
@@ -134,7 +126,7 @@ export default function HomePage() {
         relock()
         return
       }
-      if (showClosePrompt || showSyncSetup || showSyncEnable || showSyncSource) return
+      if (showClosePrompt || sync?.prompt) return
       if (masterVerified && !entryModal.isOpen && mod && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         showPalette(!palette)
@@ -263,9 +255,6 @@ export default function HomePage() {
     showPalette(false)
     setFocus({ id: '' })
     setSection('vault')
-    setShowSyncEnable(false)
-    setShowSyncSetup(false)
-    setShowSyncSource(false)
   }), [entryModal.close])
 
   useEffect(() => {
@@ -345,14 +334,12 @@ export default function HomePage() {
   useEffect(() => {
     const cleanupSettings = window.ipc.on('settings-current', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
-      const { autoLockMinutes, minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds, faviconsEnabled, syncEnabled, syncSetupDone } = payload as {
+      const { autoLockMinutes, minimizeOnClose, autoHidePasswordEnabled, autoHidePasswordSeconds, faviconsEnabled } = payload as {
         autoLockMinutes?: unknown
         minimizeOnClose?: unknown
         autoHidePasswordEnabled?: unknown
         autoHidePasswordSeconds?: unknown
         faviconsEnabled?: unknown
-        syncEnabled?: unknown
-        syncSetupDone?: unknown
       }
       if (typeof minimizeOnClose === 'boolean') {
         setMinimizeOnClose(minimizeOnClose)
@@ -366,12 +353,6 @@ export default function HomePage() {
       }
       if (typeof faviconsEnabled === 'boolean') {
         setFaviconsEnabled(faviconsEnabled)
-      }
-      if (typeof syncEnabled === 'boolean') {
-        setSyncEnabled(syncEnabled)
-      }
-      if (typeof syncSetupDone === 'boolean') {
-        setSyncSetupDone(syncSetupDone)
       }
     })
     window.ipc.send('settings-get', null)
@@ -387,122 +368,9 @@ export default function HomePage() {
     }
   }, [needsMasterSetup, masterVerified])
 
-  useEffect(() => {
-    if (hasMasterSetup && masterVerified && !syncSetupDone && !syncEnabled) {
-      setShowSyncSetup(true)
-    } else if (!showSyncEnable) {
-      setShowSyncSetup(false)
-    }
-  }, [hasMasterSetup, masterVerified, syncSetupDone, showSyncEnable, syncEnabled])
-
-  useEffect(() => {
-    const cleanupEnabled = window.ipc.on('sync-enabled', (payload: unknown) => {
-      setSyncLoading(false)
-      setSyncError(null)
-      const data = payload as { enabled?: unknown; running?: unknown }
-      if (typeof data?.enabled === 'boolean') {
-        setSyncEnabled(data.enabled)
-      } else {
-        setSyncEnabled(true)
-      }
-      setShowSyncSetup(false)
-      setShowSyncEnable(false)
-      if (data?.running === true && !hasShownSyncToast) {
-        pushToast('Synchronisation LAN activee', 'success')
-        setHasShownSyncToast(true)
-      }
-    })
-    const cleanupDisabled = window.ipc.on('sync-disabled', (payload: unknown) => {
-      setSyncLoading(false)
-      setSyncError(null)
-      const data = payload as { enabled?: unknown }
-      if (typeof data?.enabled === 'boolean') {
-        setSyncEnabled(data.enabled)
-      } else {
-        setSyncEnabled(false)
-      }
-      setShowSyncSetup(false)
-      setShowSyncEnable(false)
-    })
-    const cleanupError = window.ipc.on('sync-error', (message: unknown) => {
-      setSyncLoading(false)
-      setSyncError(typeof message === 'string' ? message : 'Synchronisation impossible.')
-      if (typeof message === 'string' && message.includes('Serenity 1.2')) pushToast(message, 'error')
-    })
-    const cleanupStarted = window.ipc.on('sync-started', () => {
-      setSyncEnabled(true)
-      if (!hasShownSyncToast) {
-        pushToast('Synchronisation LAN activee', 'success')
-        setHasShownSyncToast(true)
-      }
-    })
-    const cleanupStopped = window.ipc.on('sync-stopped', () => {
-      setSyncEnabled(false)
-      pushToast('Synchronisation LAN desactivee', 'info')
-    })
-    const cleanupStatus = window.ipc.on('sync-status', (payload: unknown) => {
-      if (!payload || typeof payload !== 'object') return
-      const { enabled, running, pendingPeer } = payload as { enabled?: unknown; running?: unknown; pendingPeer?: unknown }
-      if (typeof enabled === 'boolean') {
-        setSyncEnabled(enabled)
-      }
-      if (running === true && !hasShownSyncToast) {
-        pushToast('Synchronisation LAN activee', 'success')
-        setHasShownSyncToast(true)
-      }
-      if (pendingPeer && typeof pendingPeer === 'object' && !syncSetupDone) {
-        const { peerId, name, address } = pendingPeer as { peerId?: unknown; name?: unknown; address?: unknown }
-        if (typeof peerId === 'string' && peerId.trim()) {
-          setSyncPeer({
-            peerId: peerId.trim(),
-            name: typeof name === 'string' ? name : null,
-            address: typeof address === 'string' ? address : null,
-          })
-          setShowSyncSource(true)
-        }
-      }
-    })
-    const cleanupPeerReady = window.ipc.on('sync-peer-ready', (payload: unknown) => {
-      if (!payload || typeof payload !== 'object') return
-      const { peerId, name, address } = payload as { peerId?: unknown; name?: unknown; address?: unknown }
-      if (typeof peerId !== 'string' || !peerId.trim()) return
-      if (!syncSetupDone) {
-        setSyncPeer({
-          peerId: peerId.trim(),
-          name: typeof name === 'string' ? name : null,
-          address: typeof address === 'string' ? address : null,
-        })
-        setShowSyncSource(true)
-      }
-    })
-    const cleanupSetupComplete = window.ipc.on('sync-setup-complete', (payload: unknown) => {
-      const data = payload as { ok?: unknown; error?: unknown }
-      if (data?.ok === true) {
-        setSyncLoading(false)
-        setSyncError(null)
-        setSyncSetupDone(true)
-        setShowSyncSource(false)
-      } else {
-        setSyncLoading(false)
-        setSyncError(typeof data?.error === 'string' ? data.error : 'Failed to sync from source.')
-      }
-    })
-    const globalAny = window as any
-    if (!globalAny.__serenitySyncStatusRequested) {
-      globalAny.__serenitySyncStatusRequested = true
-      window.ipc.send('sync-status', null)
-    }
-    return () => {
-      cleanupEnabled()
-      cleanupDisabled()
-      cleanupError()
-      cleanupStarted()
-      cleanupStopped()
-      cleanupStatus()
-      cleanupPeerReady()
-      cleanupSetupComplete()
-    }
-  }, [hasShownSyncToast, pushToast, syncSetupDone])
+  useEffect(() => window.ipc.on('sync-error', message => {
+    pushToast(typeof message === 'string' ? message : 'Synchronisation impossible.', 'error')
+  }), [pushToast])
 
   useEffect(() => {
     const cleanupClosePrompt = window.ipc.on('close-prompt', () => {
@@ -594,47 +462,6 @@ export default function HomePage() {
     setFaviconsEnabled(value)
     if (!value) clearClientFaviconCache()
     window.ipc.send('settings-set', { key: 'faviconsEnabled', value })
-  }
-
-  const handleToggleSync = (value: boolean) => {
-    setSyncError(null)
-    if (value) {
-      setShowSyncEnable(true)
-    } else {
-      setSyncLoading(true)
-      window.ipc.send('sync-disable', null)
-    }
-  }
-
-  const handleSyncSetupEnable = (password: string) => {
-    setSyncLoading(true)
-    setSyncError(null)
-    window.ipc.send('sync-setup', { enabled: true, password })
-  }
-
-  const handleSyncSetupSkip = () => {
-    setSyncLoading(true)
-    setSyncError(null)
-    window.ipc.send('sync-setup', { enabled: false })
-  }
-
-  const handleSyncEnable = (password: string) => {
-    setSyncLoading(true)
-    setSyncError(null)
-    window.ipc.send('sync-enable', { password })
-  }
-
-  const handleUseRemoteSource = (password: string) => {
-    if (!syncPeer) return
-    setSyncLoading(true)
-    setSyncError(null)
-    window.ipc.send('sync-use-remote', { peerId: syncPeer.peerId, password })
-  }
-
-  const handleKeepLocalSource = () => {
-    setSyncLoading(true)
-    setSyncError(null)
-    window.ipc.send('sync-keep-local', null)
   }
 
   const file = vaultPath.split(/[\\/]/).pop() || 'Serenity'
@@ -785,7 +612,7 @@ export default function HomePage() {
                     <div className="gate-alt-actions">
                       {!requireMasterConfirm && security?.enrolled && security.available &&
                         <button type="button" className="gate-hello" onClick={() => window.ipc.send('security-action', { action: 'unlock' })}>
-                          <Icon name="fingerprint" size={15} />Windows Hello
+                          <Icon name="fingerprint" size={15} />{security.method}
                         </button>}
                       {!requireMasterConfirm && hasRecoveryKey &&
                         <button type="button" className="gate-hello" onClick={() => { setShowRecoveryForm(true); setRecoveryError(null) }}>
@@ -867,7 +694,6 @@ export default function HomePage() {
           }}
           autoHidePasswordSeconds={autoHidePasswordSeconds}
           faviconsEnabled={faviconsEnabled}
-          syncEnabled={syncEnabled}
           onChangeVault={handleChangeVaultLocation}
           onSwitchVault={handleSwitchVault}
           onAddVault={handleAddVault}
@@ -877,42 +703,8 @@ export default function HomePage() {
           onToggleAutoHidePassword={handleToggleAutoHidePassword}
           onChangeAutoHidePasswordSeconds={handleChangeAutoHidePasswordSeconds}
           onToggleFavicons={handleToggleFavicons}
-          onToggleSync={handleToggleSync}
         />
-        <SyncSetupModal
-          open={showSyncSetup}
-          mode="setup"
-          loading={syncLoading}
-          error={syncError}
-          onCancel={() => {
-            setShowSyncSetup(false)
-            setSyncError(null)
-            setSyncLoading(false)
-          }}
-          onConfirm={handleSyncSetupEnable}
-          onSkip={handleSyncSetupSkip}
-        />
-        <SyncSetupModal
-          open={showSyncEnable}
-          mode="enable"
-          loading={syncLoading}
-          error={syncError}
-          onCancel={() => {
-            setShowSyncEnable(false)
-            setSyncError(null)
-            setSyncLoading(false)
-          }}
-          onConfirm={handleSyncEnable}
-        />
-        <SyncSourceModal
-          open={showSyncSource}
-          peerName={syncPeer?.name ?? null}
-          peerAddress={syncPeer?.address ?? null}
-          loading={syncLoading}
-          error={syncError}
-          onUseRemote={handleUseRemoteSource}
-          onKeepLocal={handleKeepLocalSource}
-        />
+        <SyncPrompt name={activeLabel} />
         <ToastHost toasts={toasts} onDismiss={removeToast} />
       </div>
 
