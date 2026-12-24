@@ -204,7 +204,7 @@ const rememberDerivedKey = (masterPassword: string | Buffer, kdf: KdfParams, der
 }
 
 export const clearVaultCryptoCache = () => {
-  for (const entry of derivedKeyCache.values()) {
+  for (const entry of Array.from(derivedKeyCache.values())) {
     entry.derivedKey.fill(0)
     entry.secretDigest.fill(0)
   }

@@ -89,7 +89,7 @@ export function encodeCbor(value: unknown): Buffer {
   }
   if (value instanceof Map) {
     const chunks: Buffer[] = [cborHeader(5, value.size)]
-    for (const [k, v] of value.entries()) {
+    for (const [k, v] of Array.from(value.entries())) {
       chunks.push(encodeCbor(k), encodeCbor(v))
     }
     return Buffer.concat(chunks)

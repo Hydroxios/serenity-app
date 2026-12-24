@@ -37,6 +37,7 @@ import {
   updatePaymentCard,
   updateSecureNote,
   type CustomField,
+  type Organization,
 } from '../services/vault'
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -106,7 +107,7 @@ export function registerRichItemsHandlers(store: Store<SerenityStore>) {
     const pw = getMasterPassword()
     const gen = sessionGeneration()
     if (!pw || !payload || typeof payload !== 'object') return
-    const data = payload as { id?: unknown; title?: unknown; content?: unknown; fields?: CustomField[] }
+    const data = payload as Organization & { id?: unknown; title?: unknown; content?: unknown; fields?: CustomField[] }
     try {
       const isEdit = typeof data.id === 'string' && Boolean(data.id.trim())
       const id = isEdit
