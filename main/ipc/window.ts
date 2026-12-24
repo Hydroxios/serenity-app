@@ -1,4 +1,4 @@
-import { app, ipcMain, BrowserWindow, clipboard } from 'electron'
+import { app, ipcMain, BrowserWindow } from 'electron'
 
 export function registerWindowHandlers() {
     ipcMain.on('minimize-window', () => {
@@ -20,11 +20,6 @@ export function registerWindowHandlers() {
     ipcMain.on('close-window', () => {
         const window = BrowserWindow.getFocusedWindow()
         if (window) window.close()
-    })
-
-    ipcMain.on('clipboard-write', (_event, text: unknown) => {
-        if (typeof text !== 'string' || !text) return
-        clipboard.writeText(text)
     })
 
     ipcMain.on('close-choice', (_event, action: unknown) => {

@@ -13,7 +13,7 @@ type CipherWrap = {
 }
 
 type VaultFile = {
-    version: 1
+    version: 1 | 2
     kdf: KdfParams
     master_key_wrap?: CipherWrap
     recovery_key_wrap?: CipherWrap

@@ -1,13 +1,24 @@
 import fs from 'fs'
 import path from 'path'
-import { app, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
+import { app, powerMonitor, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
 import serve from 'electron-serve'
 import Store from 'electron-store'
 import { createWindow } from './helpers'
-import { listVaultUrls } from './services/vault'
-import { setSocketUpsertHandler, startSocketServer, stopSocketServer } from './services/socket'
+import { listPasskeys, listVaultUrls } from './services/vault'
+import { favicon, setFaviconCacheDir } from './services/favicon'
+import { monitorLock, sessionGeneration } from './services/autoLock'
+import {
+  isMasterValid,
+  setSocketClipboardHandler,
+  setSocketFaviconHandler,
+  setSocketPasskeyHandler,
+  setSocketUpsertHandler,
+  startSocketServer,
+  stopSocketServer,
+} from './services/socket'
 import { getSyncStatus, initializeSyncService, stopSyncService } from './services/sync'
-import { getMasterPassword } from './services/session'
+import { getMasterPassword, setMasterPassword } from './services/session'
+import { registerSecurity } from './ipc/security'
 import { registerIpcHandlers } from './ipc'
 import type { SerenityStore } from './types'
 
@@ -86,15 +97,34 @@ if (isProd) {
   await app.whenReady()
 
   // Register all IPC handlers
-  registerIpcHandlers(store)
+  const distribution = registerIpcHandlers(store)
+  if (isProd) distribution.scheduleStartupCheck()
 
-  startSocketServer()
+  const checkLock = monitorLock(
+    powerMonitor,
+    () => store.get('autoLockMinutes', 5),
+    () => isMasterValid() || !!getMasterPassword(),
+    () => setMasterPassword(null),
+  )
+  const lockTimer = setInterval(checkLock, 1000)
+  app.once('before-quit', () => clearInterval(lockTimer))
+
+  setFaviconCacheDir(path.join(app.getPath('userData'), 'favicon-cache'))
+  const security = registerSecurity(store)
+  setSocketFaviconHandler(async (url) => {
+    if (!store.get('faviconsEnabled', true)) return null
+    return favicon(url)
+  })
+  setSocketClipboardHandler((text) => security.copySecret(text))
+  startSocketServer(security.registry, security.refresh)
   await initializeSyncService(store)
   setSocketUpsertHandler(async () => {
     const password = getMasterPassword()
     if (!password) return
     try {
+      const generation = sessionGeneration()
       const urls = await listVaultUrls(password)
+      if (generation !== sessionGeneration()) return
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send('vault-list-result', urls)
       }
@@ -106,9 +136,26 @@ if (isProd) {
     }
   })
 
+  setSocketPasskeyHandler(async () => {
+    const password = getMasterPassword()
+    if (!password) return
+    try {
+      const generation = sessionGeneration()
+      const passkeys = await listPasskeys(password)
+      if (generation !== sessionGeneration()) return
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send('passkeys-list-result', passkeys)
+      }
+    } catch {
+      // Ignore refresh errors when vault locks concurrently.
+    }
+  })
+
   mainWindow = createWindow('main', {
     width: 1280,
     height: 720,
+    minWidth: 700,
+    minHeight: 520,
     frame: false,
     icon: resolveResourcePath('icon.ico'),
     webPreferences: {

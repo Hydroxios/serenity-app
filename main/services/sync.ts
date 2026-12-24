@@ -6,8 +6,9 @@ import { promises as fs } from 'fs'
 import Store from 'electron-store'
 import { BrowserWindow } from 'electron'
 import { getVaultPath, setVaultPath } from './vault'
+import { sessionGeneration } from './autoLock'
 import { getMasterPassword } from './session'
-import { listVaultUrls } from './vault'
+import { listVaultUrls, saveRemoteSnapshot } from './vault'
 import { notifyVaultEntriesUpdated } from './socket'
 import type { SerenityStore } from '../types'
 
@@ -218,6 +219,7 @@ const sendHello = async (socket: WebSocket) => {
   const snapshot = await getLocalSnapshot()
   sendMessage(socket, {
     type: 'hello',
+    vaultFormat: 2,
     id: deviceId,
     name: os.hostname(),
     vaultHash: snapshot.hash,
@@ -225,9 +227,15 @@ const sendHello = async (socket: WebSocket) => {
   })
 }
 
+const supportsLibrary = new WeakSet<WebSocket>()
+function compatible(socket: WebSocket, data: Buffer) {
+  if (supportsLibrary.has(socket)) return true
+  try { return JSON.parse(data.toString('utf8')).version === 1 } catch { return false }
+}
+
 const sendSyncPush = async (socket: WebSocket) => {
   const data = await readVaultFile()
-  if (!data) return
+  if (!data || !compatible(socket, data)) return
   const hash = hashBuffer(data)
   const storedUpdatedAt = store?.get('syncLastUpdatedAt')
   const updatedAt =
@@ -323,9 +331,11 @@ const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?:
   }
 
   try {
-    await fs.writeFile(vaultPath, data)
-  } catch {
-    finalizeSetup(false, 'Failed to write vault.')
+    await saveRemoteSnapshot(vaultPath, data, isSetupPull)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Échec de la synchronisation.'
+    finalizeSetup(false, message)
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('sync-error', message)
     return
   }
 
@@ -335,13 +345,16 @@ const applyRemoteVault = async (payload: { vaultHash?: unknown; vaultUpdatedAt?:
   const password = getMasterPassword()
   if (password) {
     try {
+      const generation = sessionGeneration()
       const urls = await listVaultUrls(password)
-      for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send('vault-list-result', urls)
-      }
-      for (const entry of urls) {
-        if (entry && typeof entry.url === 'string') {
-          notifyVaultEntriesUpdated(entry.url)
+      if (generation === sessionGeneration()) {
+        for (const window of BrowserWindow.getAllWindows()) {
+          window.webContents.send('vault-list-result', urls)
+        }
+        for (const entry of urls) {
+          if (entry && typeof entry.url === 'string') {
+            notifyVaultEntriesUpdated(entry.url)
+          }
         }
       }
     } catch {
@@ -385,10 +398,12 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
       const address = typeof remoteAddress === 'string' ? remoteAddress : 'unknown'
       upsertPeer(peerId, address, SYNC_WS_PORT)
     }
+    if (payload.vaultFormat === 2) supportsLibrary.add(socket)
     attachSocket(peerId, socket)
     updatePeerMeta(peerId, payload.name)
     sendMessage(socket, {
       type: 'hello-ack',
+      vaultFormat: 2,
       id: deviceId,
       name: os.hostname(),
       vaultHash: lastSnapshot.hash,
@@ -401,6 +416,7 @@ const handleSocketMessage = async (socket: WebSocket, message: string) => {
   if (payload?.type === 'hello-ack') {
     const peerId = typeof payload.id === 'string' ? payload.id : ''
     if (!peerId || peerId === deviceId) return
+    if (payload.vaultFormat === 2) supportsLibrary.add(socket)
     attachSocket(peerId, socket)
     updatePeerMeta(peerId, payload.name)
     await handlePeerState(socket, peerId, payload.vaultHash ?? null, payload.vaultUpdatedAt ?? null)
@@ -645,7 +661,7 @@ export const notifySyncVaultUpdated = async (force?: boolean) => {
   store?.set('syncLastUpdatedAt', updatedAt)
 
   for (const peer of Array.from(peers.values())) {
-    if (peer.socket && peer.socket.readyState === WebSocket.OPEN) {
+    if (peer.socket && peer.socket.readyState === WebSocket.OPEN && compatible(peer.socket, data)) {
       sendMessage(peer.socket, {
         type: 'sync-push',
         from: deviceId,
